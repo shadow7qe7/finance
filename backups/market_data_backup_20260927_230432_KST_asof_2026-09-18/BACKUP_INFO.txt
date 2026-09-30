@@ -1,0 +1,6 @@
+Backup time (KST): 20260927_230432_KST
+Collection as_of: 2026-09-18
+This is a full copy, not links. Historical versions included.
+Restore only with collectors stopped. Restore data/ and config.json together.
+Code copy is a snapshot of work in progress; data backup is independently verified.
+All copied data files SHA256 matched source; all catalog series hashes matched; SQLite integrity_check ok
