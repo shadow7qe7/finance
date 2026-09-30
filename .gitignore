@@ -5,6 +5,7 @@ __pycache__/
 *.egg-info/
 .env
 /reports/
+/backups/
 .test-tmp/
 *.log
 .env.*
