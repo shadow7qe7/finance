@@ -1,0 +1,21 @@
+{
+  "start_date": "2010-01-01",
+  "markets": ["KOSPI", "KOSDAQ", "ETF"],
+  "data_dir": "data",
+  "request_interval_seconds": 1.2,
+  "request_timeout_seconds": 20,
+  "retry_attempts": 3,
+  "refresh_overlap_days": 10,
+  "adjusted_min_overlap_sessions": 3,
+  "full_refresh_interval_days": 30,
+  "max_periodic_refresh_per_run": 10,
+  "auto_review_max_requests": 20,
+  "auto_repair_max_securities": 2,
+  "backtest": {
+    "default_execution_mode": "same_day_signal_same_day_close",
+    "execution_modes": ["same_day_signal_same_day_close", "previous_day_signal_same_day_close"],
+    "reinvest_distributions": true,
+    "after_hours_simulation": false,
+    "universe_basis": "currently_listed_snapshot"
+  }
+}

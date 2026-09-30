@@ -1,0 +1,207 @@
+from datetime import datetime, timedelta
+import json
+import re
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+
+from .storage import normalize_bars, ValidationError, with_quality_flags
+from .provider import DataUnavailable
+from .lifecycle import LISTINGS, annotate, expected_sessions
+
+QUALITY_VERSION = 2
+
+
+def latest_candidate(now=None):
+    now = now or datetime.now(ZoneInfo("Asia/Seoul"))
+    # Allow time for provider publication, independently of close execution assumptions.
+    day = now.date() if now.hour >= 18 else now.date() - timedelta(days=1)
+    while day.weekday() >= 5:
+        day -= timedelta(days=1)
+    return day.isoformat()
+
+
+def compact(day):
+    return pd.Timestamp(day).strftime("%Y%m%d")
+
+
+class Collector:
+    def __init__(self, provider, store, config):
+        self.provider, self.store, self.config = provider, store, config
+
+    def resolve_end(self, requested=None):
+        limit = latest_candidate()
+        requested = requested or limit
+        if pd.Timestamp(requested) > pd.Timestamp(limit):
+            raise ValueError("End date is not yet a completed/published session")
+        begin = (pd.Timestamp(requested) - pd.Timedelta(days=21)).strftime("%Y-%m-%d")
+        days = self.provider.calendar(compact(begin), compact(requested))
+        days = days[(days >= pd.Timestamp(begin)) & (days <= pd.Timestamp(requested))]
+        if days.empty:
+            raise ValueError("Cannot verify trading calendar")
+        end = days.max().strftime("%Y-%m-%d")
+        if (pd.Timestamp(requested) - pd.Timestamp(end)).days > 10:
+            raise ValueError("Calendar response is stale; refusing outdated current universe")
+        return end
+
+    def universe(self, end):
+        records = []
+        cached_names = {r["ticker"]: r["name"] for r in self.store.db.execute(
+            "SELECT ticker,name FROM snapshots WHERE name IS NOT NULL ORDER BY as_of")}
+        for market in self.config["markets"]:
+            tickers = self.provider.tickers(compact(end), market)
+            if not tickers or len(tickers) != len(set(tickers)):
+                raise ValueError(f"Invalid {market} ticker list")
+            for ticker in tickers:
+                if not re.fullmatch(r"[0-9A-Z]{6}", ticker):
+                    raise ValueError("Invalid ticker identifier")
+                records.append({"ticker": ticker, "market": market,
+                                "name": cached_names.get(ticker) or LISTINGS.get(ticker, {}).get("name")})
+        # Publish only after every list has succeeded; never delete historical snapshots.
+        self.store.snapshot(end, records)
+        return records
+
+    def quality(self, frame, ticker, market, basis, start, end, calendar):
+        reference_unavailable = False
+        first = frame.date.min()
+        if basis == "adjusted":
+            reference = self.store.previous(ticker, market, "raw")
+            if (reference and reference["request_start"] <= start and reference["request_end"] == end
+                    and (self.store.root / reference["path"]).exists()):
+                first = min(first, pd.Timestamp(reference["first_date"]))
+            else:
+                reference_unavailable = True
+        if not frame.date.isin(calendar).all():
+            raise ValidationError("Dates outside trading calendar")
+        expected = expected_sessions(calendar[(calendar >= first) & (calendar <= pd.Timestamp(end))], ticker)
+        missing = expected.difference(pd.DatetimeIndex(frame.date))
+        return {"quality_version": QUALITY_VERSION,
+                "missing_ohl_with_volume_dates": frame.loc[frame.missing_ohl_with_volume, "date"].dt.strftime("%Y-%m-%d").tolist(),
+                "reference_unavailable": reference_unavailable,
+                "rounding_warning_dates": frame.loc[frame.ohlc_rounding_warning, "date"].dt.strftime("%Y-%m-%d").tolist(),
+                "missing_sessions": missing.strftime("%Y-%m-%d").tolist(),
+                "listing_policy_version": 1, "listing_history": LISTINGS.get(ticker),
+                "pre_first_observation": "unknown_or_pre_listing", "distribution_coverage": "unverified",
+                "etf_adjustment_semantics": "unverified" if market == "ETF" else "not_applicable"}
+
+    def adjusted_compatible(self, old, new, ticker, fetch_start, prior_end, calendar):
+        old = old.set_index("date")
+        new = new.set_index("date")
+        expected = expected_sessions(calendar[(calendar >= pd.Timestamp(fetch_start)) &
+                                               (calendar <= pd.Timestamp(prior_end))], ticker)
+        if not len(expected) or not expected.isin(old.index).all() or not expected.isin(new.index).all():
+            return False
+        a, b = old.loc[expected], new.loc[expected]
+        usable = a.tradable & b.tradable & ~a.missing_ohl_with_volume & ~b.missing_ohl_with_volume
+        if int(usable.sum()) < self.config.get("adjusted_min_overlap_sessions", 3):
+            return False
+        fields = ["open", "high", "low", "close", "volume"]
+        # Exact comparison: do not hide a small historical adjustment with tolerance.
+        return bool((a[fields].to_numpy() == b[fields].to_numpy()).all())
+
+    def collect(self, end=None, limit=None, force=False, series_keys=None):
+        from .issues import sync_issues
+        end = self.resolve_end(end)
+        start = self.config["start_date"]
+        if pd.Timestamp(start) > pd.Timestamp(end):
+            raise ValueError("Start must be before end")
+        records = self.universe(end)
+        calendar = self.provider.calendar(compact(start), compact(end))
+        summary = {"as_of": end, "universe_count": len(records), "success": 0, "needs_review": 0,
+                   "skipped": 0, "failed": 0, "review_deferred": 0, "new_issue_dates": 0,
+                   "incremental": 0, "full_refresh": 0, "adjustment_fallbacks": 0,
+                   "periodic_refresh": 0, "periodic_deferred": 0}
+        def priority(record):
+            bases = ["etf_provider"] if record["market"] == "ETF" else ["raw", "adjusted"]
+            rows = [self.store.previous(record["ticker"], record["market"], b) for b in bases]
+            if any(r is None for r in rows):
+                return (0, "")
+            # Oldest audit first so a small maintenance budget makes progress
+            # across the universe instead of repeatedly refreshing its head.
+            oldest = min(json.loads(r["quality_json"]).get("last_full_refresh_end", r["request_end"]) for r in rows)
+            return (1, oldest)
+        # Keep --limit's first-N smoke-run semantics; prioritize missing histories inside selection.
+        records = sorted(records[:limit], key=priority)
+        periodic_used = 0
+        for index, record in enumerate(records, 1):
+            ticker, market = record["ticker"], record["market"]
+            if series_keys is not None and not any(k[:2] == (ticker, market) for k in series_keys):
+                continue
+            for basis in (["raw", "adjusted"] if market != "ETF" else ["etf_provider"]):
+                if series_keys is not None and (ticker, market, basis) not in series_keys:
+                    continue
+                prior = self.store.previous(ticker, market, basis)
+                q = json.loads(prior["quality_json"]) if prior else {}
+                exists = prior and (self.store.root / prior["path"]).exists()
+                reusable = bool(exists and q.get("quality_version") == QUALITY_VERSION and
+                                not q.get("reference_unavailable") and prior["request_start"] <= start)
+                if prior and prior["request_end"] > end:
+                    # A historical run must not move the live catalog backwards.
+                    summary["skipped"] += 1
+                    continue
+                last_full = q.get("last_full_refresh_end", prior["request_end"] if prior else end)
+                interval = self.config.get("full_refresh_interval_days", 30)
+                due = bool(reusable and interval > 0 and (pd.Timestamp(end) - pd.Timestamp(last_full)).days >= interval)
+                maintenance = due and periodic_used < self.config.get("max_periodic_refresh_per_run", 10)
+                if due and not maintenance:
+                    summary["periodic_deferred"] += 1
+                if maintenance:
+                    periodic_used += 1
+                if not force and reusable and prior["request_end"] == end and not maintenance:
+                    summary["skipped"] += 1
+                    if q.get("missing_sessions") or q.get("missing_ohl_with_volume_dates"):
+                        summary["review_deferred"] += 1
+                    continue
+                fetch_start = start
+                mode = "full"
+                if not force and reusable and prior["request_end"] < end and not maintenance:
+                    fetch_start = max(start, (pd.Timestamp(prior["last_date"]) - pd.Timedelta(
+                        days=self.config["refresh_overlap_days"])).strftime("%Y-%m-%d"))
+                    mode = "incremental"
+                old = with_quality_flags(pd.read_parquet(self.store.root / prior["path"])) if exists else None
+                self.store.attempt(ticker, market, basis, fetch_start, end, "running", mode)
+                try:
+                    frame = normalize_bars(self.provider.bars(compact(fetch_start), compact(end), ticker, market, basis),
+                                           ticker, market, basis, fetch_start, end)
+                    if mode == "incremental" and basis == "adjusted" and not self.adjusted_compatible(
+                            old, frame, ticker, fetch_start, prior["request_end"], calendar):
+                        summary["adjustment_fallbacks"] += 1
+                        print(f"{ticker} adjusted: overlap changed or insufficient; refetching history", flush=True)
+                        mode, fetch_start = "full", start
+                        self.store.attempt(ticker, market, basis, start, end, "running", "adjustment_fallback")
+                        frame = normalize_bars(self.provider.bars(compact(start), compact(end), ticker, market, basis),
+                                               ticker, market, basis, start, end)
+                    if mode == "incremental":
+                        prior_dates = old.loc[old.date >= pd.Timestamp(fetch_start), "date"]
+                        if not prior_dates.isin(frame.date).all():
+                            raise ValidationError("Incremental response dropped previously stored overlap dates")
+                        frame = pd.concat([old, frame]).drop_duplicates("date", keep="last").sort_values("date")
+                    elif old is not None:
+                        required = old.loc[(old.date >= pd.Timestamp(start)) & (old.date <= pd.Timestamp(end)), "date"]
+                        if not required.isin(frame.date).all():
+                            raise ValidationError("Full refresh truncated existing history; previous version retained")
+                    frame = annotate(frame, ticker, market)
+                    quality = self.quality(frame, ticker, market, basis, start, end, calendar)
+                    quality.update({"last_full_refresh_end": end if mode == "full" else last_full,
+                                    "update_mode": mode,
+                                    "adjusted_validation": ("overlap_only" if mode == "incremental" else "full_history") if basis == "adjusted" else "not_applicable"})
+                    self.store.save(frame, ticker, market, basis, start, end, quality)
+                    status = "needs_review" if (quality["missing_sessions"] or quality["reference_unavailable"] or
+                                                quality["missing_ohl_with_volume_dates"]) else "success"
+                    self.store.attempt(ticker, market, basis, fetch_start, end, status, json.dumps(quality))
+                    summary[status] += 1
+                    summary["incremental" if mode == "incremental" else "full_refresh"] += 1
+                    if maintenance:
+                        summary["periodic_refresh"] += 1
+                    issues = sync_issues(self.store, self.store.previous(ticker, market, basis), frame=frame)
+                    summary["new_issue_dates"] += issues["new"]
+                    print(f"[{index}/{len(records)}] {market} {ticker} {basis}: {mode}, {status}; new issues={issues['new']}, known={issues['known']}", flush=True)
+                except Exception as exc:
+                    detail = str(exc) if isinstance(exc, (ValidationError, DataUnavailable)) else type(exc).__name__
+                    self.store.attempt(ticker, market, basis, fetch_start, end, "failed", detail)
+                    summary["failed"] += 1
+                    print(f"failure {market} {ticker} {basis}: {detail}", flush=True)
+            if index % 100 == 0:
+                print(f"progress {index}/{len(records)} securities: {summary}", flush=True)
+        print(json.dumps(summary), flush=True)
+        return summary
