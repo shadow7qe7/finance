@@ -4,10 +4,8 @@
 __pycache__/
 *.egg-info/
 .env
-data/
-reports/
+/reports/
 .test-tmp/
-backups/
 *.log
 .env.*
 !.env.example
@@ -17,3 +15,6 @@ backups/
 .agents/
 .codex/
 .aws/
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal

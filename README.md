@@ -15,6 +15,8 @@
 
 Python 3.11 이상 권장. 이 작업공간에는 `.venv`를 구성했습니다.
 
+다른 컴퓨터에서 코드·수집 데이터·백업을 함께 받으려면 [노트북 설정 및 동기화 안내](docs/laptop-setup.md)를 참고하세요.
+
 ```powershell
 # 새 환경을 만들 때만 실행
 uv venv --python 3.11 .venv
