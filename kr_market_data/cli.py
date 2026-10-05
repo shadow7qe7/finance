@@ -104,6 +104,20 @@ def main():
     collect.add_argument("--force", action="store_true", help="Refetch entire histories, including successful jobs")
     collect.add_argument("--no-auto-review", action="store_true", help="Only update prices; leave new issue checks queued")
     commands.add_parser("status")
+    flows = commands.add_parser("collect-investor-flows", help="Collect daily stock flows for all detailed investors")
+    flows.add_argument("--start", default="2026-01-01")
+    flows.add_argument("--end")
+    flows.add_argument("--markets", nargs="+", choices=["KOSPI", "KOSDAQ"], default=["KOSPI", "KOSDAQ"])
+    flows.add_argument("--limit-days", type=int, help="Only the first N trading days in the requested range")
+    flows.add_argument("--force", action="store_true", help="Refetch all selected daily partitions")
+    commands.add_parser("investor-flow-status", help="Show saved daily flow coverage and latest attempts")
+    flow_query = commands.add_parser("query-investor-flows", help="Read stored flows as website-ready JSON")
+    flow_query.add_argument("--ticker", required=True)
+    flow_query.add_argument("--market", choices=["KOSPI", "KOSDAQ"], default="KOSPI")
+    flow_query.add_argument("--start", default="2026-01-01")
+    flow_query.add_argument("--end")
+    flow_query.add_argument("--investor", help="KRX investor code, e.g. 8000 (individual), 6000 (pension)")
+    flow_query.add_argument("--output", help="Write UTF-8 JSON to this file instead of stdout")
     review = commands.add_parser("review", help="Report or recheck saved quality issues")
     review.add_argument("--recheck", action="store_true", help="Query only issue windows; save evidence without changing prices")
     review.add_argument("--ticker", help="Only recheck this ticker")
@@ -128,7 +142,23 @@ def main():
         parser.error("--max-requests must be positive")
     if args.command == "review" and args.recheck and args.repair_candidates:
         parser.error("Run --recheck before --repair-candidates, not together")
-    if args.command in ("diagnose", "collect", "_probe") or (args.command == "review" and (args.recheck or args.repair_candidates)):
+    if args.command in ("collect-investor-flows", "query-investor-flows"):
+        from .investor_flows import date_arg, LABELS
+        try:
+            args.start = date_arg(args.start)
+            args.end = date_arg(args.end) if args.end else None
+            if args.end and args.start > args.end:
+                raise ValueError("--start must not be after --end")
+            if args.command == "collect-investor-flows":
+                if args.limit_days is not None and args.limit_days < 1:
+                    raise ValueError("--limit-days must be positive")
+                if len(set(args.markets)) != len(args.markets):
+                    raise ValueError("Duplicate markets")
+            elif args.investor is not None and args.investor not in LABELS:
+                raise ValueError("Unknown investor code")
+        except ValueError as exc:
+            parser.error(str(exc))
+    if args.command in ("diagnose", "collect", "collect-investor-flows", "_probe") or (args.command == "review" and (args.recheck or args.repair_candidates)):
         try:
             ensure_krx_credentials()
         except (RuntimeError, EOFError, KeyboardInterrupt) as exc:
@@ -143,6 +173,33 @@ def main():
         return 0 if result["ok"] else 2
     if args.command == "diagnose":
         return diagnose(config_path, config, args.end, args.history, args.checks)
+    if args.command in ("collect-investor-flows", "query-investor-flows", "investor-flow-status"):
+        from .investor_flows import FlowCollector, FlowStore, flow_status, query_flows
+        root = config_path.parent / config["data_dir"]
+        flow_store = None
+        try:
+            if args.command == "collect-investor-flows":
+                provider = PykrxProvider(config["request_interval_seconds"], config["request_timeout_seconds"], config["retry_attempts"])
+                flow_store = FlowStore(root)
+                result = FlowCollector(provider, flow_store, config).collect(
+                    args.start, args.end, args.markets, args.force, args.limit_days)
+                dump(config_path.parent / "reports" / "investor-flows.json", result)
+            elif args.command == "query-investor-flows":
+                result = query_flows(root, args.ticker, args.market, args.start, args.end, args.investor)
+                if args.output:
+                    dump(args.output, result)
+                    return 0
+            else:
+                result = flow_status(root)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 2 if result.get("failed") else 0
+        except Exception as exc:
+            detail = str(exc) if isinstance(exc, (ValidationError, DataUnavailable, ValueError, LookupError)) else type(exc).__name__
+            print(f"Investor flows stopped: {detail}", file=sys.stderr)
+            return 2
+        finally:
+            if flow_store is not None:
+                flow_store.db.close()
     store = Store(config_path.parent / config["data_dir"])
     try:
         if args.command == "status":

@@ -6,6 +6,7 @@
   "request_timeout_seconds": 20,
   "retry_attempts": 3,
   "refresh_overlap_days": 10,
+  "investor_refresh_overlap_days": 10,
   "adjusted_min_overlap_sessions": 3,
   "full_refresh_interval_days": 30,
   "max_periodic_refresh_per_run": 10,

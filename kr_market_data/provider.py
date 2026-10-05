@@ -66,6 +66,21 @@ class PykrxProvider:
         fn = self.stock.get_etf_ticker_name if market == "ETF" else self.stock.get_market_ticker_name
         return self.call(fn, ticker)
 
+    def investor_flows(self, day, market, investor):
+        # Equal endpoints are essential: a range would return period totals.
+        return self.call(self.stock.get_market_net_purchases_of_equities_by_ticker,
+                         day, day, market=market, investor=investor)
+
+    def investor_daily_activity(self, day, market):
+        return self.call(self.stock.get_market_ohlcv_by_ticker,
+                         day, market=market, alternative=False)
+
+    def investor_flows_for_ticker(self, day, ticker):
+        return {
+            "value": self.call(self.stock.get_market_trading_value_by_investor, day, day, ticker),
+            "volume": self.call(self.stock.get_market_trading_volume_by_investor, day, day, ticker),
+        }
+
     def bars(self, start, end, ticker, market, basis):
         if market == "ETF":
             return self.call(self.stock.get_etf_ohlcv_by_date, start, end, ticker)

@@ -1,62 +1,111 @@
 <!doctype html>
-<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>가격 탐색기 · Market Data</title>
-<style>
-:root{font-family:system-ui,-apple-system,"Malgun Gothic",sans-serif;color:#20343c;background:#f3f6f5;font-synthesis:none}*{box-sizing:border-box}body{margin:0}header{background:#163b38;color:white;padding:28px max(24px,calc((100vw - 1180px)/2)) 32px}header small{color:#9fcbc2;letter-spacing:2px;font-size:11px}h1{font-size:27px;margin:9px 0 5px;letter-spacing:-1px}header p{color:#bfd6cf;margin:0;font-size:13px}.badge{float:right;padding:7px 11px;border:1px solid #53736d;border-radius:20px;font-size:12px;color:#d6e9e3}main{max-width:1228px;padding:24px;margin:auto}.card{background:white;border:1px solid #dce5e1;border-radius:14px;padding:23px;margin-bottom:18px}.top{display:flex;gap:16px;align-items:end}.search{flex:1;position:relative}label{display:block;font-size:12px;color:#667b79;margin-bottom:8px}input,select,button{font:inherit}input,select{border:1px solid #cbd9d3;border-radius:8px;padding:11px 12px;background:white;color:#20343c;min-height:44px}input:focus,select:focus,button:focus-visible{outline:2px solid #188978;outline-offset:2px}#search{width:100%}#results{position:absolute;z-index:5;top:76px;left:0;right:0;background:white;box-shadow:0 16px 36px #183e3829;border:1px solid #cbd9d3;border-radius:10px;max-height:330px;overflow:auto}#results[hidden]{display:none}.option{display:flex;width:100%;justify-content:space-between;align-items:center;border:0;border-bottom:1px solid #edf1ef;background:white;padding:12px 14px;text-align:left;cursor:pointer}.option:hover,.option.active{background:#e9f5ef}.option small{color:#71847e;margin-left:14px}.helper{font-size:12px;color:#798b84;margin:11px 0 0}.titlebar{display:flex;justify-content:space-between;gap:15px;align-items:center}h2{margin:0;font-size:22px}.sub{color:#7b8b85;font-size:12px;margin-top:5px}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:23px 0}.stat{border-left:2px solid #d9e7df;padding-left:13px}.stat small{display:block;color:#70837d;font-size:11px}.stat strong{display:block;font-size:22px;margin-top:5px;font-variant-numeric:tabular-nums}.controls{display:flex;align-items:end;gap:10px;flex-wrap:wrap;margin-bottom:20px}.controls label{margin-bottom:5px}.quick{display:flex;gap:5px;margin-left:auto}button{cursor:pointer;border:1px solid #d5e0da;border-radius:7px;padding:9px 12px;background:#f8faf9;color:#32564c}button:hover{background:#e6f2eb}button:disabled{opacity:.45;cursor:default}#apply{background:#197565;color:white;border-color:#197565}.chart{height:340px;position:relative}canvas{width:100%;height:100%;display:block}#tooltip{position:absolute;pointer-events:none;background:#183e38;color:white;padding:12px;border-radius:9px;font-size:12px;line-height:1.8;box-shadow:0 5px 18px #163b3825;z-index:2;white-space:nowrap}.navigator{height:75px;margin-top:18px;position:relative;touch-action:none;cursor:ew-resize}.range-labels{display:flex;justify-content:space-between;color:#7a8f85;font-size:11px;margin-top:6px}.notice{font-size:12px;line-height:1.7;color:#7a684b;background:#fbf7ed;border:1px solid #ece4d1;border-radius:8px;padding:10px 13px;margin-top:18px}#status{font-size:13px;color:#657e73;padding:0 3px 14px;min-height:25px}.empty{height:400px;display:grid;place-items:center;text-align:center;color:#768b82}.empty b{display:block;color:#35594d;font-size:20px;margin-bottom:10px}footer{font-size:11px;color:#899990;padding:0 3px 24px}details{margin-top:17px;font-size:12px}summary{cursor:pointer;color:#5b796c}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{text-align:right;padding:9px;border-bottom:1px solid #e8eeea}th:first-child,td:first-child{text-align:left}.tablewrap{max-height:310px;overflow:auto}th{position:sticky;top:0;background:white}#empty[hidden],#content[hidden]{display:none}@media(max-width:700px){main{padding:14px}.card{padding:16px}.top{flex-wrap:wrap}.search{flex-basis:100%}.stats{grid-template-columns:repeat(2,1fr);gap:18px}.quick{margin-left:0;width:100%}.controls input{width:145px}.chart{height:290px}.badge{float:none;display:inline-block;margin-bottom:13px}.titlebar{align-items:start}}
-.chart-modes{display:flex;gap:5px}.chart-modes button{min-height:44px}.chart-modes button[aria-pressed="true"]{background:#197565;border-color:#197565;color:white}
-</style></head><body>
-<header><span class="badge">LOCAL DATA · 테스트</span><small>MARKET DATA / EXPLORER</small><h1>가격 탐색기</h1><p>저장된 주식과 ETF, 원하는 기간으로 살펴보세요.</p></header>
-<main><section class="card top"><div class="search"><label for="search">종목 검색</label><input id="search" placeholder="종목명 또는 코드 입력 · 예: 삼성, 005930" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list"><div id="results" role="listbox" hidden></div><p class="helper" id="catalog">종목 목록을 불러오는 중…</p></div><div><label for="basis">가격 기준</label><select id="basis"><option value="raw">원주가</option><option value="adjusted">수정주가</option></select></div><div><label>차트 종류</label><div class="chart-modes" role="group" aria-label="차트 종류"><button type="button" data-chart-mode="line" aria-pressed="true">선그래프</button><button type="button" data-chart-mode="candle" aria-pressed="false">캔들</button></div></div></section>
-<div id="status" role="status" aria-live="polite"></div>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>가격 탐색기 · Market Data</title>
+  <link rel="stylesheet" href="/price-viewer.css">
+</head>
+<body>
+<header><span class="badge">LOCAL DATA</span><small>MARKET DATA / EXPLORER</small><h1>가격 탐색기</h1><p>최대 10개 차트와 투자자별 매매현황을 함께 살펴보세요.</p></header>
+<main>
+  <section class="card workspace-controls" aria-label="차트 관리">
+    <div class="workspace-heading"><div><h2>내 차트 <span id="panel-count">0 / 10</span></h2><p class="helper">각 차트에서 종목과 설정을 따로 선택하세요. 제목이나 이동 손잡이를 다른 차트 위로 드래그하면 두 차트의 위치를 맞바꿉니다.</p></div><div class="workspace-actions"><label for="layout">배치</label><select id="layout"><option value="auto">자동 배치</option><option value="1">1열</option><option value="2">2열</option><option value="3">3열</option><option value="4">4열</option><option value="5">5열</option><option value="6">6열</option><option value="7">7열</option><option value="8">8열</option><option value="9">9열</option><option value="10">10열</option></select><button id="add-panel" type="button" class="primary">+ 차트 추가</button></div></div>
+    <p class="helper">열 수를 직접 선택하면 그대로 유지합니다. 화면보다 넓어지면 아래 차트 영역을 가로로 스크롤하세요.</p>
+    <details id="global-settings">
+      <summary>전체 공통 설정</summary>
+      <p class="helper">선택한 항목만 현재 열린 모든 차트에 적용합니다. 각 차트 제목 옆 ‘개별 설정’을 누르면 해당 차트만 따로 바꿀 수 있습니다.</p>
+      <div class="global-fields">
+        <label>가격 기준<select id="global-basis"><option value="">변경 안 함</option><option value="raw">원주가</option><option value="adjusted">수정주가</option></select></label>
+        <label>차트 종류<select id="global-mode"><option value="">변경 안 함</option><option value="line">선그래프</option><option value="candle">캔들</option></select></label>
+        <label>가격 조회 기간<select id="global-period"><option value="">변경 안 함</option><option value="1">최근 1개월</option><option value="3">최근 3개월</option><option value="12">최근 1년</option><option value="0">전체</option><option value="custom">날짜 지정</option></select></label>
+        <div id="global-dates" class="global-dates" hidden><label>시작일<input id="global-from" type="date"></label><label>종료일<input id="global-to" type="date"></label></div>
+      </div>
+      <div class="global-fields">
+        <label>매매현황 기간<select id="global-flow-days"><option value="">변경 안 함</option><option value="5">5거래일</option><option value="10">10거래일</option><option value="15">15거래일</option><option value="20">20거래일</option></select></label>
+        <label>매매 구분<select id="global-flow-side"><option value="">변경 안 함</option><option value="net">순매수</option><option value="buy">매수</option><option value="sell">매도</option></select></label>
+        <label>표시 단위<select id="global-flow-unit"><option value="">변경 안 함</option><option value="value">금액 · 백만원</option><option value="volume">수량 · 주</option></select></label>
+        <label>투자자 선택<select id="global-investors"><option value="">변경 안 함</option><option value="basic">개인·외국인·기관합계</option><option value="mixed">개인·외국인·기관 상세</option><option value="institutions">기관 상세만</option><option value="custom">직접 선택</option></select></label>
+      </div>
+      <fieldset id="global-investor-codes" class="global-investor-codes" hidden><legend>표시할 투자자</legend>
+        <label><input type="checkbox" value="8000" checked>개인</label><label><input type="checkbox" value="foreign_total" checked>외국인</label><label><input type="checkbox" value="7050" checked>기관합계</label><label><input type="checkbox" value="1000">금융투자</label><label><input type="checkbox" value="2000">보험</label><label><input type="checkbox" value="3000">투신</label><label><input type="checkbox" value="3100">사모</label><label><input type="checkbox" value="4000">은행</label><label><input type="checkbox" value="5000">기타금융</label><label><input type="checkbox" value="6000">연기금</label>
+      </fieldset>
+      <div class="global-fields">
+        <label>일간 이동평균선<select id="global-ma"><option value="">변경 안 함</option><option value="on">표시</option><option value="off">숨기기</option></select></label>
+        <label>이평 방식<select id="global-ma-method"><option value="">변경 안 함</option><option value="sma">SMA · 단순</option><option value="ema">EMA · 지수</option></select></label>
+        <label>이평 기간 · 1~2,000거래일 · 최대 4개<input id="global-ma-periods" placeholder="변경 안 함 · 예: 20,120,600" type="text"></label>
+        <label>RSI<select id="global-rsi"><option value="">변경 안 함</option><option value="on">표시</option><option value="off">숨기기</option></select></label>
+        <label>RSI 기간<input id="global-rsi-period" type="number" min="2" max="100" step="1" placeholder="변경 안 함"></label>
+        <label>거래량<select id="global-volume"><option value="">변경 안 함</option><option value="on">표시</option><option value="off">숨기기</option></select></label>
+      </div>
+      <div id="global-extra-indicators" class="extra-indicators"></div><p class="helper">보조지표는 여러 개를 동시에 켤 수 있습니다. 숫자 입력란을 비워두면 각 차트의 현재 값을 유지합니다.</p>
+      <div class="global-fields">
+        <label>주간 이동평균선<select id="global-weekly-ma"><option value="">변경 안 함</option><option value="on">표시</option><option value="off">숨기기</option></select></label>
+        <label>주간 이평 방식<select id="global-weekly-ma-method"><option value="">변경 안 함</option><option value="sma">SMA · 단순</option><option value="ema">EMA · 지수</option></select></label>
+        <label>주간 이평 기간 · 1~2,000주 · 최대 4개<input id="global-weekly-ma-periods" placeholder="변경 안 함 · 예: 20,60,120" type="text"></label>
+      </div>
+      <div class="global-apply-row"><button id="apply-all" type="button" class="primary">모든 차트에 적용</button><p class="helper">ETF는 제공 가격을 유지합니다. 상대 기간은 종목별 마지막 저장일 기준이며, 매매현황은 가격 조회 기간과 별개입니다.</p></div>
+    </details>
+    <div id="workspace-status" class="workspace-status" role="status" aria-live="polite"></div><button id="catalog-retry" type="button" hidden>종목 목록 다시 불러오기</button>
+  </section>
+  <div class="panels-scroll" role="region" aria-label="차트 모음 · 넓은 배치는 가로 스크롤" tabindex="0"><div id="panels" class="panels" data-layout="auto"></div></div>
+  <p id="no-panels" class="card helper" hidden>열린 차트가 없습니다. ‘차트 추가’를 눌러 시작하세요.</p>
+  <footer>로컬 저장 데이터 조회 전용 · 실시간 시세가 아닙니다. 가격 변화율에는 배당·분배금 재투자가 포함되지 않습니다.</footer>
+</main>
+<template id="panel-template">
+  <article class="price-panel">
+    <div class="panel-bar"><button type="button" data-drag-panel draggable="true" aria-label="차트 이동 · 드래그 또는 왼쪽 오른쪽 방향키" title="드래그로 위치 교환 · ← → 키로 순서 변경">⠿</button><h2 data-panel-title draggable="true">새 차트</h2><div class="panel-actions"><button id="panel-settings-toggle" type="button" aria-expanded="false" aria-controls="panel-settings">개별 설정</button><button id="panel-visibility-toggle" type="button" aria-pressed="true" aria-controls="panel-body">차트 ON</button><button type="button" data-remove-panel aria-label="이 차트 닫기">닫기 ×</button></div></div>
+    <div id="panel-body">
+    <section class="card top"><div class="search"><label for="search">종목 검색</label><input id="search" disabled placeholder="종목명 또는 코드 입력 · 예: 삼성, 005930" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="results" aria-autocomplete="list"><div id="results" role="listbox" hidden></div><p class="helper" id="catalog">종목 목록을 불러오는 중…</p></div><div><label for="basis">가격 기준</label><select id="basis"><option value="raw">원주가</option><option value="adjusted">수정주가</option></select></div><div><label>차트 종류</label><div class="chart-modes" role="group" aria-label="차트 종류"><button type="button" data-chart-mode="line" aria-pressed="true">선그래프</button><button type="button" data-chart-mode="candle" aria-pressed="false">캔들</button></div></div></section>
+<div class="panel-quick-controls"><span>보조지표 ON/OFF</span><div id="indicator-toggles" class="indicator-toggles" role="group" aria-label="이 차트의 보조지표 표시"></div></div>
+<section id="panel-settings" class="local-settings" aria-label="이 차트의 개별 설정" hidden>
+  <h3>이 차트만 설정</h3><p class="helper">여기서 바꾼 값은 이 종목 차트에만 적용됩니다. 보조지표의 숫자를 바꾼 후에는 ‘지표 적용’을 누르세요.</p>
+  <h4>가격 · 차트 종류 · 기간</h4><div id="local-price-settings" class="local-price-settings"></div>
+  <div id="local-indicator-settings"></div>
+  <h4>투자자 매매현황</h4><div id="local-flow-settings"></div>
+</section>
+<div id="status" role="status" aria-live="polite"></div><button id="price-retry" type="button" hidden>가격 다시 불러오기</button>
+<div id="panel-display">
 <section class="card"><div id="empty" class="empty"><div><b>어떤 종목을 살펴볼까요?</b>검색어를 입력하고 자동완성 목록에서 선택하세요.</div></div>
 <div id="content" hidden><div class="titlebar"><div><h2 id="name"></h2><div id="subtitle" class="sub"></div></div><span id="asof" class="sub"></span></div>
 <div class="stats"><div class="stat"><small>선택 기간 마지막 종가</small><strong id="last">—</strong></div><div class="stat"><small>기간 종가 변화율</small><strong id="change">—</strong></div><div class="stat"><small>기간 최고 종가</small><strong id="high">—</strong></div><div class="stat"><small>기간 최저 종가</small><strong id="low">—</strong></div></div>
 <div class="controls"><div><label for="from">시작일</label><input id="from" type="date"></div><span style="padding-bottom:12px;color:#99aaa1">—</span><div><label for="to">종료일</label><input id="to" type="date"></div><button id="apply">적용</button><div class="quick"><button data-months="1">1개월</button><button data-months="3">3개월</button><button data-months="12">1년</button><button data-months="0">전체</button></div></div>
+<details class="indicator-settings"><summary>보조지표 설정</summary><div class="indicator-controls">
+  <label class="indicator-toggle"><input id="ma-enabled" type="checkbox" checked>일간 이동평균선</label><label>일간 이평 방식<select id="ma-method"><option value="sma">SMA · 단순</option><option value="ema">EMA · 지수</option></select></label><label>일간 이평 기간 · 1~2,000거래일 · 최대 4개<input id="ma-periods" type="text" value="5,20,60,120" aria-label="이동평균 기간 · 거래일 수를 쉼표로 구분"></label>
+  <label class="indicator-toggle"><input id="weekly-ma-enabled" type="checkbox" checked>주간 이동평균선</label><label>주간 이평 방식<select id="weekly-ma-method"><option value="sma">SMA · 단순</option><option value="ema">EMA · 지수</option></select></label><label>주간 이평 기간 · 1~2,000주 · 최대 4개<input id="weekly-ma-periods" type="text" value="120" aria-label="주간 이동평균 기간 · 주 수를 쉼표로 구분"></label>
+  <p class="helper">일간은 실선, 주간은 점선입니다. 주간 이평선은 주별 마지막 종가로 계산하며, 각 날짜가 속한 주는 그 날짜의 종가를 임시 주간 종가로 사용합니다. 필요한 이력이 부족하면 —로 표시합니다.</p>
+  <label class="indicator-toggle"><input id="rsi-enabled" type="checkbox" checked>RSI</label><label>RSI 기간<input id="rsi-period" type="number" min="2" max="100" step="1" value="14"></label>
+  <label class="indicator-toggle"><input id="volume-enabled" type="checkbox" checked>거래량</label><button id="apply-indicators" type="button">지표 적용</button>
+</div><div id="extra-indicators" class="extra-indicators"></div><p class="helper">여러 지표를 동시에 선택할 수 있습니다. 숫자를 수정한 후 ‘지표 적용’을 누르세요.</p><p id="indicator-error" class="indicator-error" role="status" hidden></p><p class="helper">선택한 가격 기준과 전체 저장 이력으로 계산합니다. 이력 부족·가격 누락·상장 구간 경계에서는 다시 계산을 시작합니다. EMA·RSI·ATR은 초기 평균으로 시작하며, 변화 없는 RSI·스토캐스틱은 50입니다.</p></details>
+<div id="ma-legend" class="indicator-legend" aria-live="off"></div>
 <div class="chart"><canvas id="chart" aria-label="선택 기간 종가 차트"></canvas><div id="tooltip" hidden></div></div>
+<section id="volume-pane" class="indicator-pane" aria-label="거래량 보조지표"><div class="indicator-heading"><b>거래량 · 주</b><span id="volume-value"></span></div><div class="indicator-chart volume-chart"><canvas id="volume-chart" aria-label="선택 기간 일별 거래량"></canvas><div id="volume-tooltip" class="indicator-tooltip" hidden></div></div></section>
+<section id="rsi-pane" class="indicator-pane" aria-label="RSI 보조지표"><div class="indicator-heading"><b id="rsi-title">RSI (14)</b><span id="rsi-value"></span></div><div class="indicator-chart rsi-chart"><canvas id="rsi-chart" aria-label="선택 기간 RSI · 기준선 30, 70"></canvas><div id="rsi-tooltip" class="indicator-tooltip" hidden></div></div></section>
+<div id="extra-indicator-panes"></div>
 <div class="navigator" id="navigator" title="양 끝을 드래그해 기간 조절 · 선택 영역을 드래그해 이동"><canvas id="overview" aria-label="전체 기간 선택 막대"></canvas></div><div class="range-labels"><span id="earliest"></span><span>양 끝 드래그: 기간 조절 · 가운데 드래그: 이동</span><span id="latest"></span></div>
 <div id="notice" class="notice"></div><details id="daily"><summary>선택 기간의 일별 가격 보기</summary><div class="tablewrap"><table><thead><tr><th>날짜</th><th>시가</th><th>고가</th><th>저가</th><th>종가</th><th>거래량</th></tr></thead><tbody id="rows"></tbody></table></div></details></div></section>
-<footer>로컬 저장 데이터 조회 전용 · 실시간 시세가 아닙니다. 가격 변화율에는 배당·분배금 재투자가 포함되지 않습니다.</footer></main>
-<script>
-'use strict';
-const $=id=>document.getElementById(id), fmt=n=>Number(n).toLocaleString('ko-KR',{maximumFractionDigits:2});
-let catalog=[],matches=[],highlight=-1,selected=null,data=[],missing=new Set(),range=[0,0],shown=[],loadId=0,drag=null;
-const ok=r=>!r.warning&&r.close>0;
-async function get(url){const r=await fetch(url);const v=await r.json();if(!r.ok)throw Error(v.error||'조회 실패');return v}
-function closeSearch(){$('results').hidden=true;$('search').setAttribute('aria-expanded','false');$('search').removeAttribute('aria-activedescendant')}
-function search(){const q=$('search').value.trim().toLowerCase();matches=catalog.filter(x=>!q||x.name.toLowerCase().includes(q)||x.ticker.toLowerCase().includes(q)).sort((a,b)=>Number(b.name.toLowerCase().startsWith(q))-Number(a.name.toLowerCase().startsWith(q))).slice(0,40);highlight=-1;$('results').replaceChildren();for(const [i,x] of matches.entries()){let b=document.createElement('button');b.className='option';b.id='option-'+i;b.role='option';let label=document.createElement('span');label.textContent=x.name;let meta=document.createElement('small');meta.textContent=`${x.ticker} · ${x.market}${x.active?'':' · 이전 목록'}`;b.append(label,meta);b.addEventListener('click',()=>choose(x));$('results').append(b)}if(!matches.length){let p=document.createElement('p');p.textContent='일치하는 종목이 없습니다.';p.style.padding='0 14px';$('results').append(p)}$('results').hidden=false;$('search').setAttribute('aria-expanded','true')}
-$('search').addEventListener('input',search);$('search').addEventListener('focus',search);$('search').addEventListener('keydown',e=>{if(e.key==='Escape')closeSearch();if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();if($('results').hidden)search();highlight=Math.max(0,Math.min(matches.length-1,highlight+(e.key==='ArrowDown'?1:-1)));[...$('results').children].forEach((b,i)=>{b.classList.toggle('active',i===highlight);b.setAttribute('aria-selected',String(i===highlight))});if(matches[highlight]){$('search').setAttribute('aria-activedescendant','option-'+highlight);$('option-'+highlight).scrollIntoView({block:'nearest'})}}if(e.key==='Enter'&&matches[highlight])choose(matches[highlight])});document.addEventListener('click',e=>{if(!e.target.closest('.search'))closeSearch()});
-function choose(x){selected=x;$('search').value=x.name+' · '+x.ticker;closeSearch();$('basis').replaceChildren();for(const [v,t] of (x.market==='ETF'?[['etf_provider','ETF 제공 가격']]:[['raw','원주가'],['adjusted','수정주가']])){let o=new Option(t,v);$('basis').add(o)}load()}
-async function load(){const id=++loadId;$('status').textContent='가격 데이터를 불러오는 중…';$('content').hidden=true;$('empty').hidden=true;try{const res=await get('/api/prices?'+new URLSearchParams({ticker:selected.ticker,market:selected.market,basis:$('basis').value}));if(id!==loadId)return;data=res.items;missing=new Set(res.missing_sessions);if(!data.length)throw Error('저장된 가격이 없습니다.');$('name').textContent=selected.name;$('subtitle').textContent=`${selected.ticker} · ${selected.market} · ${$('basis').selectedOptions[0].text}`;$('asof').textContent='수집 기준 '+res.as_of;$('earliest').textContent=data[0].date;$('latest').textContent=data.at(-1).date;for(const id of ['from','to']){$(id).min=data[0].date;$(id).max=data.at(-1).date}range=[Math.max(0,data.length-252),data.length-1];$('content').hidden=false;$('status').textContent='';render()}catch(e){if(id===loadId){$('status').textContent=e.message;$('empty').hidden=false}}}
-$('basis').addEventListener('change',load);
-function setDates(){const a=$('from').value,b=$('to').value;if(!a||!b||a>b){$('status').textContent='시작일과 종료일을 올바르게 입력하세요.';return}let l=data.findIndex(r=>r.date>=a),h=data.findLastIndex(r=>r.date<=b);if(l<0||h<l){$('status').textContent='선택한 기간에 저장된 가격이 없습니다.';return}range=[l,h];$('status').textContent='';render()}
-$('apply').onclick=setDates;for(const id of ['from','to'])$(id).addEventListener('keydown',e=>{if(e.key==='Enter')setDates()});document.querySelectorAll('[data-months]').forEach(b=>b.onclick=()=>{let n=+b.dataset.months,l=0;if(n){let d=new Date(data.at(-1).date+'T00:00:00Z');d.setUTCMonth(d.getUTCMonth()-n);let day=d.toISOString().slice(0,10);l=Math.max(0,data.findIndex(r=>r.date>=day))}range=[l,data.length-1];render()});
-function surface(id){const c=$(id),r=c.getBoundingClientRect(),d=devicePixelRatio||1;c.width=Math.round(r.width*d);c.height=Math.round(r.height*d);const ctx=c.getContext('2d');ctx.scale(d,d);return {ctx,w:r.width,h:r.height}}
-function line(ctx,arr,x,y){ctx.beginPath();let previous=null;for(let i=0;i<arr.length;i++){let r=arr[i];if(!ok(r)){previous=null;continue}if(!previous||r.segment!==previous.segment||Date.parse(r.date)-Date.parse(previous.date)>7*86400000)ctx.moveTo(x(i),y(r.close));else ctx.lineTo(x(i),y(r.close));previous=r}ctx.stroke()}
-let chartGeometry=null,chartMode='line';
-const candleOK=r=>ok(r)&&[r.open,r.high,r.low,r.close].every(v=>Number.isFinite(v)&&v>0);
-document.querySelectorAll('[data-chart-mode]').forEach(button=>button.addEventListener('click',()=>{
-  chartMode=button.dataset.chartMode;
-  document.querySelectorAll('[data-chart-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.chartMode===chartMode)));
-  $('chart').setAttribute('aria-label',chartMode==='candle'?'선택 기간 일봉 캔들 차트':'선택 기간 종가 차트');
-  if(data.length&&!$('content').hidden)render();
-}));
-function candles(ctx,arr,x,y,plotWidth){
-  const step=plotWidth/Math.max(1,arr.length-1),width=Math.max(.35,Math.min(12,step*.65));
-  ctx.lineWidth=Math.min(1,width);
-  arr.forEach((r,i)=>{
-    if(!candleOK(r))return;
-    const xx=x(i),open=y(r.open),close=y(r.close),color=r.close>r.open?'#d45350':r.close<r.open?'#397ccc':'#78847f';
-    ctx.strokeStyle=color;ctx.fillStyle=color;
-    ctx.beginPath();ctx.moveTo(xx,y(r.high));ctx.lineTo(xx,y(r.low));ctx.stroke();
-    ctx.fillRect(xx-width/2,Math.min(open,close),width,Math.max(1,Math.abs(open-close)));
-  });
-}
-function draw(){if(!data.length||$('content').hidden)return;const {ctx,w,h}=surface('chart'),left=70,right=18,top=20,bottom=34;const values=chartMode==='candle'?shown.filter(candleOK).flatMap(r=>[r.low,r.high,r.open,r.close]):shown.filter(ok).map(r=>r.close);let min=values.length?Math.min(...values):0,max=values.length?Math.max(...values):1;let pad=(max-min)*.12||max*.05||1;min-=pad;max+=pad;const x=i=>left+i/Math.max(1,shown.length-1)*(w-left-right),y=v=>top+(max-v)/(max-min)*(h-top-bottom);chartGeometry={x,y,left,right,w,h};ctx.font='11px system-ui';for(let i=0;i<5;i++){let yy=top+i*(h-top-bottom)/4;ctx.strokeStyle='#eaf0ec';ctx.beginPath();ctx.moveTo(left,yy);ctx.lineTo(w-right,yy);ctx.stroke();ctx.fillStyle='#819389';ctx.textAlign='right';ctx.fillText(fmt(max-(max-min)*i/4),left-10,yy+4)}ctx.textAlign='center';for(let i=0;i<=4;i++){let index=Math.round(i*(shown.length-1)/4);ctx.fillText(shown[index]?.date||'',x(index),h-9)}if(chartMode==='candle'){candles(ctx,shown,x,y,w-left-right)}else{ctx.strokeStyle='#197f69';ctx.lineWidth=2;line(ctx,shown,x,y)}if(chartMode==='line'&&shown.length===1&&ok(shown[0])){ctx.beginPath();ctx.arc(x(0),y(shown[0].close),4,0,Math.PI*2);ctx.fillStyle='#197f69';ctx.fill()}if(!values.length){ctx.textAlign='center';ctx.fillText('이 기간에는 차트에 표시할 유효한 가격이 없습니다.',w/2,h/2)}drawOverview()}
-function drawOverview(){const {ctx,w,h}=surface('overview');const vals=data.filter(ok).map(r=>r.close),lo=Math.min(...vals),hi=Math.max(...vals),x=i=>8+i/Math.max(1,data.length-1)*(w-16),y=v=>8+(hi-v)/(hi-lo||1)*(h-16);ctx.fillStyle='#f3f7f4';ctx.fillRect(0,0,w,h);ctx.strokeStyle='#abc6b8';ctx.lineWidth=1;line(ctx,data,x,y);const a=x(range[0]),b=x(range[1]);ctx.fillStyle='#1c806918';ctx.fillRect(a,0,Math.max(2,b-a),h);ctx.strokeStyle='#278572';ctx.strokeRect(a+.5,1,Math.max(2,b-a),h-2);for(const xx of [a,b]){ctx.fillStyle='#23806b';ctx.fillRect(xx-4,h/2-13,8,26);ctx.strokeStyle='white';ctx.beginPath();ctx.moveTo(xx,h/2-5);ctx.lineTo(xx,h/2+5);ctx.stroke()}}
-function render(){shown=data.slice(range[0],range[1]+1);$('from').value=shown[0].date;$('to').value=shown.at(-1).date;const valid=shown.filter(ok),first=shown[0],last=shown.at(-1);$('last').textContent=ok(last)?fmt(last.close)+' 원':'확인 필요';$('high').textContent=valid.length?fmt(Math.max(...valid.map(r=>r.close)))+' 원':'—';$('low').textContent=valid.length?fmt(Math.min(...valid.map(r=>r.close)))+' 원':'—';const continuous=shown.every(ok)&&new Set(shown.map(r=>r.segment)).size===1&&![...missing].some(d=>d>=first.date&&d<=last.date);$('change').textContent=continuous?((last.close/first.close-1)*100).toFixed(2)+'%':'계산 보류';$('change').style.color=continuous&&last.close>=first.close?'#bd5f49':'#2873a1';const warnings=shown.filter(r=>r.warning).length;$('notice').textContent=`${shown.length.toLocaleString()}개 일봉 · 종가 기준 차트. 불완전 가격 ${warnings}건은 선을 끊고, 상장 구간 경계도 연결하지 않습니다. 원주가의 분할·병합 및 수정주가의 조정 영향을 구분해서 확인하세요.`;if($('daily').open)fillTable();$('tooltip').hidden=true;draw()}
-function fillTable(){$('rows').replaceChildren();for(const r of [...shown].reverse()){const tr=document.createElement('tr');for(const v of [r.date,...['open','high','low','close','volume'].map(k=>fmt(r[k]))]){const td=document.createElement('td');td.textContent=v;tr.append(td)}if(r.warning){tr.style.color='#b77732';tr.title='불완전 OHLC · 원본 값 표시'}$('rows').append(tr)}}
-$('daily').addEventListener('toggle',()=>{if($('daily').open)fillTable()});
-$('chart').addEventListener('pointermove',e=>{if(!chartGeometry||!shown.length)return;const r=$('chart').getBoundingClientRect(),g=chartGeometry,i=Math.max(0,Math.min(shown.length-1,Math.round((e.clientX-r.left-g.left)/(g.w-g.left-g.right)*(shown.length-1)))),v=shown[i],tip=$('tooltip');tip.replaceChildren();for(const text of [v.date,`종가 ${fmt(v.close)}원`, `시가 ${fmt(v.open)} · 고가 ${fmt(v.high)} · 저가 ${fmt(v.low)}`,`거래량 ${fmt(v.volume)}${v.warning?' · 불완전 가격':''}`]){let d=document.createElement('div');d.textContent=text;tip.append(d)}tip.hidden=false;tip.style.left=Math.max(0,Math.min(g.w-tip.offsetWidth-4,e.clientX-r.left+14))+'px';tip.style.top='12px'});$('chart').addEventListener('pointerleave',()=>$('tooltip').hidden=true);
-function navIndex(e){const r=$('overview').getBoundingClientRect();return Math.max(0,Math.min(data.length-1,Math.round((e.clientX-r.left-8)/(r.width-16)*(data.length-1))))}
-$('navigator').addEventListener('pointerdown',e=>{if(!data.length)return;const i=navIndex(e),r=$('overview').getBoundingClientRect(),t=14/(r.width-16)*data.length;let mode=Math.abs(i-range[0])<=t?'left':Math.abs(i-range[1])<=t?'right':i>range[0]&&i<range[1]?'move':Math.abs(i-range[0])<Math.abs(i-range[1])?'left':'right';drag={mode,index:i,start:[...range]};$('navigator').setPointerCapture(e.pointerId);e.preventDefault()});$('navigator').addEventListener('pointermove',e=>{if(!drag)return;let i=navIndex(e);if(drag.mode==='left')range[0]=Math.min(i,range[1]);else if(drag.mode==='right')range[1]=Math.max(i,range[0]);else{const width=drag.start[1]-drag.start[0],a=Math.max(0,Math.min(data.length-1-width,drag.start[0]+i-drag.index));range=[a,a+width]}render()});for(const ev of ['pointerup','pointercancel','lostpointercapture'])$('navigator').addEventListener(ev,()=>drag=null);new ResizeObserver(draw).observe($('chart'));
-get('/api/securities').then(res=>{catalog=res.items;$('catalog').textContent=`저장된 ${catalog.length.toLocaleString()}종목 검색 가능 · 최신 목록 ${res.as_of} · ↑↓ / Enter로 선택`}).catch(e=>{$('status').textContent=location.protocol==='file:'?'로컬 서버를 먼저 실행한 뒤 http://127.0.0.1:8765로 접속하세요.':e.message});
-</script></body></html>
+<section id="investor-flows" class="card flows" aria-labelledby="flow-title" hidden>
+  <div class="flow-heading"><div><div class="flow-kicker">INVESTOR FLOWS</div><h2 id="flow-title">투자자별 매매현황</h2><div class="sub" id="flow-security"></div></div><span class="sub" id="flow-asof"></span></div>
+  <div class="flow-controls">
+    <div><label>표시 기간</label><div class="flow-periods" role="group" aria-label="표시 거래일 수"><button type="button" data-flow-days="5" aria-pressed="true">5거래일</button><button type="button" data-flow-days="10" aria-pressed="false">10거래일</button><button type="button" data-flow-days="15" aria-pressed="false">15거래일</button><button type="button" data-flow-days="20" aria-pressed="false">20거래일</button></div></div>
+    <div class="flow-measure"><label for="flow-side">매매 구분</label><select id="flow-side"><option value="net">순매수</option><option value="buy">매수</option><option value="sell">매도</option></select></div>
+    <div><label for="flow-unit">표시 단위</label><select id="flow-unit"><option value="volume">수량 · 주</option><option value="value">금액 · 백만원</option></select></div>
+  </div>
+  <div class="flow-filters">
+    <div class="flow-presets" role="group" aria-label="투자자 선택 조합"><button type="button" data-flow-preset="basic" aria-pressed="true">기본 3개</button><button type="button" data-flow-preset="mixed" aria-pressed="false">개인·외국인·기관 상세</button><button type="button" data-flow-preset="institutions" aria-pressed="false">기관 상세만</button></div>
+    <fieldset id="flow-main"><legend>주요 투자자</legend><label><input type="checkbox" value="8000" checked>개인</label><label><input type="checkbox" value="foreign_total" checked>외국인</label><label><input type="checkbox" value="7050" checked>기관합계</label></fieldset>
+    <fieldset id="flow-institutions"><legend>기관 세부 · 개별 선택 가능</legend><label><input type="checkbox" value="1000">금융투자</label><label><input type="checkbox" value="2000">보험</label><label><input type="checkbox" value="3000">투신</label><label><input type="checkbox" value="3100">사모</label><label><input type="checkbox" value="4000">은행</label><label><input type="checkbox" value="5000">기타금융</label><label><input type="checkbox" value="6000">연기금</label></fieldset>
+  </div>
+  <div id="flow-state" class="flow-state" role="status" aria-live="polite"></div><button id="flow-retry" type="button" class="flow-retry" hidden>다시 불러오기</button>
+  <div id="flow-result" hidden><div class="flow-meta"><span id="flow-range"></span><span class="flow-legend" id="flow-legend"><span class="flow-up">+ 순매수</span><span class="flow-down">− 순매도</span></span></div><div class="flow-table-wrap" role="region" aria-label="투자자별 일별 매매현황" tabindex="0"><table class="flow-table"><caption id="flow-caption"></caption><thead id="flow-head"></thead><tbody id="flow-body"></tbody></table></div></div>
+  <p id="flow-warning" class="flow-warning" hidden></p><p class="flow-notes">최근 수집 거래일 기준으로 표시합니다. 차트의 가격 기준·선택 기간과 별도로 조회합니다.<br>외국인은 외국인·기타외국인의 합계입니다. 기관합계에는 아래 기관 세부 분류가 포함되므로 함께 더하지 않습니다. 미수집 값은 —로 표시합니다.</p>
+</section>
+ </div></div>
+  </article>
+</template>
+<script src="/investor-flows.js"></script>
+<script src="/indicators.js"></script>
+<script src="/price-panel.js"></script>
+<script src="/price-viewer.js"></script>
+</body>
+</html>
