@@ -1,4 +1,4 @@
-"""Read-only local viewer. Run with .venv\Scripts\python.exe scripts/serve_price_viewer.py."""
+r"""Local viewer and in-memory backtests. Run with .venv\Scripts\python.exe scripts/serve_price_viewer.py."""
 import argparse
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,9 +15,26 @@ sys.path.insert(0, str(ROOT))
 from kr_market_data.lifecycle import annotate
 from kr_market_data.storage import with_quality_flags
 from kr_market_data.investor_flows import query_flows, flow_status
+from kr_market_data.etf_holdings import query_holdings, query_holdings_history
+from kr_market_data.etf_search import search_etfs
+from kr_market_data.backtest.jobs import Jobs
 
 CONFIG = json.loads((ROOT / 'config.json').read_text(encoding='utf-8'))
 DATA = (ROOT / CONFIG['data_dir']).resolve()
+BACKTEST_JOBS = None
+
+
+def backtest_jobs():
+    # Handler may receive simultaneous requests; construction is guarded.
+    with JOB_LOCK:
+        global BACKTEST_JOBS
+        if BACKTEST_JOBS is None:
+            BACKTEST_JOBS = Jobs(DATA)
+        return BACKTEST_JOBS
+
+
+import threading
+JOB_LOCK = threading.Lock()
 
 
 def connection():
@@ -72,16 +89,45 @@ def prices(ticker, market, basis):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        try:
+            if urlsplit('http://' + self.headers.get('Host', '')).hostname not in ('127.0.0.1', 'localhost', '::1'):
+                self.send_json(403, {'error':'로컬 주소로 접속하세요.'})
+                return
+            origin = self.headers.get('Origin')
+            if origin and origin != 'http://' + self.headers.get('Host', ''):
+                self.send_json(403, {'error':'다른 사이트의 실행 요청은 허용하지 않습니다.'})
+                return
+            if self.headers.get_content_type() != 'application/json':
+                raise ValueError('JSON 요청만 지원합니다.')
+            length = int(self.headers.get('Content-Length', '0'))
+            if not 0 < length <= 100000:
+                raise ValueError('요청 크기는 1~100,000바이트여야 합니다.')
+            payload = json.loads(self.rfile.read(length))
+            path = urlsplit(self.path).path
+            if path == '/api/backtests':
+                self.send_json(202, backtest_jobs().submit(payload))
+            elif path.startswith('/api/backtests/') and path.endswith('/cancel'):
+                self.send_json(200, backtest_jobs().cancel(path.split('/')[-2]))
+            else:
+                self.send_json(404, {'error':'지원하지 않는 요청입니다.'})
+        except LookupError as exc:
+            self.send_json(404, {'error':str(exc)})
+        except (ValueError, UnicodeError) as exc:
+            self.send_json(400, {'error':str(exc)})
+
     def do_GET(self):
         parsed = urlsplit(self.path)
         try:
             if parsed.path in ('/', '/price-viewer.html'):
                 self.send_payload(200, (ROOT / 'web/price-viewer.html').read_bytes(), 'text/html; charset=utf-8')
-            elif parsed.path in ('/investor-flows.js', '/indicators.js', '/price-panel.js', '/price-viewer.js', '/price-viewer.css'):
+            elif parsed.path in ('/viewer-help.js', '/viewer-help.css', '/backtest.js', '/backtest.css', '/investor-flows.js', '/etf-analysis.js', '/indicators.js', '/price-panel.js', '/viewer-profiles.js', '/etf-search.js', '/price-viewer.js', '/price-viewer.css'):
                 content_type = 'text/css' if parsed.path.endswith('.css') else 'text/javascript'
                 self.send_payload(200, (ROOT / 'web' / parsed.path[1:]).read_bytes(), content_type + '; charset=utf-8')
             elif parsed.path == '/api/securities':
                 self.send_json(200, securities())
+            elif parsed.path.startswith('/api/backtests/'):
+                self.send_json(200, backtest_jobs().get(parsed.path.rsplit('/',1)[-1]))
             elif parsed.path == '/api/prices':
                 query = parse_qs(parsed.query)
                 self.send_json(200, prices(*(query.get(k, [''])[0] for k in ('ticker','market','basis'))))
@@ -94,6 +140,20 @@ class Handler(BaseHTTPRequestHandler):
                     sessions=int(query['sessions'][0]) if 'sessions' in query else None))
             elif parsed.path == '/api/investor-flow-status':
                 self.send_json(200, flow_status(DATA))
+            elif parsed.path == '/api/etf-holdings':
+                query = parse_qs(parsed.query)
+                if query.get('mode', [''])[0] == 'history' or 'component' in query:
+                    self.send_json(200, query_holdings_history(DATA, query.get('ticker', [''])[0],
+                        query.get('start', [None])[0], query.get('end', [None])[0], component=query.get('component', [None])[0],
+                        filter=query.get('filter', ['all'])[0], offset=int(query.get('offset', ['0'])[0]), limit=int(query.get('limit', ['50'])[0])))
+                else:
+                    self.send_json(200, query_holdings(DATA, query.get('ticker', [''])[0],
+                        date=query.get('date', [None])[0], start=query.get('start', [None])[0], end=query.get('end', [None])[0]))
+            elif parsed.path == '/api/etf-search':
+                query = parse_qs(parsed.query)
+                self.send_json(200, search_etfs(DATA, query.get('q', [''])[0],
+                    offset=int(query.get('offset', ['0'])[0]), limit=int(query.get('limit', ['50'])[0]),
+                    sort=query.get('sort', ['ticker'])[0], weight_term=query.get('weight_term', [''])[0]))
             else:
                 self.send_json(404, {'error': 'Not found'})
         except LookupError as exc:
@@ -129,4 +189,6 @@ if __name__ == '__main__':
     except KeyboardInterrupt:
         pass
     finally:
+        if BACKTEST_JOBS:
+            BACKTEST_JOBS.close()
         server.server_close()

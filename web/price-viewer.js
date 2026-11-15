@@ -5,6 +5,25 @@
   MarketIndicators.buildExtraControls($('global-extra-indicators'), true);
   const panels = new Map(), limit = 10;
   let nextId = 0, catalog = null, catalogError = '';
+  let etfSearch = null, backtest = null, activeTab = 'charts';
+  function activateTab(name) {
+    activeTab=name;
+    for(const tab of ['charts','etf-search','backtest']) {
+      const on=tab===name;$('view-'+tab).hidden=!on;
+      $('tab-'+tab).setAttribute('aria-selected',String(on));$('tab-'+tab).tabIndex=on?0:-1;
+    }
+    if(name==='charts')for(const panel of panels.values())panel.redraw();
+    else if(name==='etf-search')etfSearch?.activate();
+    else backtest?.activate();
+  }
+  $('tab-charts').addEventListener('click',()=>activateTab('charts'));
+  $('tab-etf-search').addEventListener('click',()=>activateTab('etf-search'));
+  $('tab-backtest').addEventListener('click',()=>activateTab('backtest'));
+  for(const id of ['tab-charts','tab-etf-search','tab-backtest'])$(id).addEventListener('keydown',event=>{
+    if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+    event.preventDefault();const tabs=['tab-charts','tab-etf-search','tab-backtest'];const target=event.key==='Home'?tabs[0]:event.key==='End'?tabs.at(-1):tabs[(tabs.indexOf(id)+(event.key==='ArrowRight'?1:2))%3];
+    $(target).click();$(target).focus();
+  });
   const waiting = [];
   let activeRequests = 0;
   // A ten-panel update can need twenty responses. Bound disk reads and connections.
@@ -109,6 +128,9 @@
     $('panels').append(root);
     const panel = window.createPricePanel(root, requestJSON);
     panels.set(id, panel);
+    const backtestButton=document.createElement('button');backtestButton.type='button';backtestButton.textContent='백테스트';backtestButton.dataset.backtestPanel='';
+    backtestButton.addEventListener('click',()=>{const state=panel.getState();if(!state.security){status('먼저 종목을 선택하세요.');return;}activateTab('backtest');backtest.fromPanel(state);});
+    root.querySelector('.panel-actions').prepend(backtestButton);
     const bar = root.querySelector('.panel-bar');
     bar.addEventListener('dragstart', event => {
       if (!event.target.matches('[data-drag-panel], [data-panel-title]')) {event.preventDefault(); return;}
@@ -141,6 +163,7 @@
       root.querySelector('[data-role="search"]').focus();
       root.scrollIntoView({block: 'start', behavior: 'smooth'});
     }
+    return panel;
   }
 
   function bulkSettings() {
@@ -149,6 +172,7 @@
       if ($(id).value) settings[key] = $(id).value;
     }
     if ($('global-flow-days').value) settings.flowDays = Number($('global-flow-days').value);
+    if ($('global-detail-position').value) settings.detailLayout = {position:$('global-detail-position').value};
     const period = $('global-period').value;
     if (period === 'custom') {
       const start = $('global-from').value, end = $('global-to').value;
@@ -201,6 +225,7 @@
     try {
       const result = await requestJSON('/api/securities');
       catalog = result; catalogError = '';
+      if(activeTab==='backtest')backtest?.activate();
       for (const panel of panels.values()) panel.setCatalog(result);
       status('각 차트에서 종목을 검색하세요. 차트 추가로 최대 10개까지 비교할 수 있습니다.');
     } catch (error) {
@@ -210,5 +235,45 @@
     }
   }
   $('catalog-retry').addEventListener('click', loadCatalog);
-  addPanel(false); loadCatalog();
+  backtest=window.createBacktest({getCatalog:()=>catalog,getOpened:()=>[...panels.values()].map(p=>p.getState()),openChart:(identity,strategy)=>{
+    const security=catalog?.items.find(s=>s.ticker===identity.ticker&&s.market===identity.market);if(!security)throw Error('수집 종목 목록에서 찾을 수 없습니다.');
+    let panel=[...panels.values()].find(p=>!p.getState().security);if(!panel&&panels.size>=limit)throw Error('차트가 10개입니다. 하나를 닫은 뒤 확인하세요.');
+    panel=panel||addPanel(false);panel.openSecurity(security);const indicators={};if(strategy.kind==='rsi')Object.assign(indicators,{rsiEnabled:true,rsiPeriod:strategy.rsi_period});else if(strategy.kind!=='hold'){const weekly=strategy.timeframe==='weekly';indicators[weekly?'weeklyMaEnabled':'maEnabled']=true;indicators[weekly?'weeklyMaMethod':'maMethod']=strategy.method;indicators[weekly?'weeklyMaPeriods':'maPeriods']=strategy.kind==='ma_cross'?[strategy.fast,strategy.slow]:[strategy.period];}panel.applySettings({indicators});activateTab('charts');
+  }});
+  addPanel(false);
+  const preferences=window.createViewerProfiles({
+    capture() {
+      return {layout:$('layout').value,activeTab,backtest:backtest.getState(),etfQuery:$('etf-search-query').value,
+        etfSort:$('etf-search-sort').value,etfWeightTerm:etfSearch?.getWeightTerm()??$('etf-search-weight-term').value,
+        panels:[...$('panels').children].map(root=>panels.get(root.id).getState())};
+    },
+    restore(state) {
+      clearDrag();
+      backtest.restore(state.backtest);
+      etfSearch?.reset();$('etf-search-query').value=state.etfQuery;
+      $('etf-search-sort').value=state.etfSort;
+      $('etf-search-weight-term').replaceChildren(new Option('일치한 포함 종목 합산',''));
+      if(state.etfWeightTerm)$('etf-search-weight-term').add(new Option(state.etfWeightTerm+' · 일치 종목 비중',state.etfWeightTerm));
+      $('etf-search-weight-term').value=state.etfWeightTerm;
+      for(const panel of panels.values())panel.destroy();
+      panels.clear();$('panels').replaceChildren();
+      $('layout').value=state.layout;$('panels').dataset.layout=state.layout;
+      $('panels').style.setProperty('--panel-columns',state.layout==='auto'?'2':state.layout);
+      for(const saved of state.panels)addPanel(false).restoreState(saved);
+      updateCount();
+      activateTab(state.activeTab);
+    }
+  });
+  etfSearch=window.createETFSearch(requestJSON,ticker=>{
+    const security=catalog?.items.find(item=>item.market==='ETF'&&item.ticker===ticker);
+    if(!security)throw Error(catalog?'이 ETF의 가격 자료가 없습니다. 가격 수집 후 차트에서 조회하세요.':'차트 종목 목록을 불러오는 중입니다. 잠시 후 다시 시도하세요.');
+    let panel=[...panels.values()].find(panel=>{const s=panel.getState().security;return s?.market==='ETF'&&s.ticker===ticker;});
+    if(!panel)panel=[...panels.values()].find(panel=>!panel.getState().security);
+    if(!panel&&panels.size>=limit)throw Error('차트가 이미 10개 열려 있습니다. 차트 탭에서 하나를 닫은 뒤 다시 여세요.');
+    activateTab('charts');panel=panel||addPanel(false);panel.openSecurity(security);
+    panel.root.scrollIntoView({block:'start',behavior:'smooth'});panel.root.querySelector('[data-role="search"]').focus();
+    preferences.save();
+  });
+  if(activeTab==='etf-search')etfSearch.activate();
+  loadCatalog();
 })();

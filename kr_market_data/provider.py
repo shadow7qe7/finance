@@ -71,6 +71,15 @@ class PykrxProvider:
         return self.call(self.stock.get_market_net_purchases_of_equities_by_ticker,
                          day, day, market=market, investor=investor)
 
+    def etf_holdings(self, day, ticker):
+        # Preserve missing values and original identifiers; the public wrapper
+        # replaces '-' with zero and truncates some foreign security codes.
+        def fetch_pdf():
+            from pykrx.website.krx.etx.core import PDF
+            from pykrx.website.krx.etx.ticker import get_etx_isin
+            return PDF().fetch(day, get_etx_isin(ticker))
+        return self.call(fetch_pdf)
+
     def investor_daily_activity(self, day, market):
         return self.call(self.stock.get_market_ohlcv_by_ticker,
                          day, market=market, alternative=False)

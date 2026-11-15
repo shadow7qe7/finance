@@ -7,11 +7,25 @@ window.createInvestorFlows = function (root, requestJSON) {
   const institutionCodes = ['1000', '2000', '3000', '3100', '4000', '5000', '6000'];
   const presets = {basic: ['8000', 'foreign_total', '7050'], mixed: ['8000', 'foreign_total', ...institutionCodes], institutions: institutionCodes};
   let security = null, payload = null, days = 5, request = 0, controller = null;
+  const stockNotes=$('flow-notes').textContent;
+  let etf={mode:'date',date:'',start:'',end:'',changesOnly:true,filter:'all'},historyOffset=0;
+  $('etf-controls-slot').append($('etf-settings'));
+  const analysis=window.createETFAnalysis(root,requestJSON,state);
+  const isETF=()=>security?.market==='ETF';
+  function syncETFControls() {
+    $('etf-mode').value=etf.mode;$('etf-date').value=etf.date;
+    $('etf-start').value=etf.start;$('etf-end').value=etf.end;
+    $('etf-changes-only').checked=etf.changesOnly;
+    $('etf-filter').value=etf.filter;
+    syncETFMode();
+  }
+  function renderETF() {if(payload)analysis.render(payload,etf,security,controller?.signal);}
 
   function state(message, retry = false) {
     $('flow-state').textContent = message;
     $('flow-state').hidden = false;
     $('flow-result').hidden = true;
+    $('etf-result').hidden = true;
     $('flow-retry').hidden = !retry;
   }
 
@@ -50,6 +64,7 @@ window.createInvestorFlows = function (root, requestJSON) {
   }
 
   function render() {
+    if(isETF()){renderETF();return;}
     syncPresets();
     if (!payload) return;
     const codes = checkboxes.filter(c => c.checked).map(c => c.value);
@@ -106,14 +121,18 @@ window.createInvestorFlows = function (root, requestJSON) {
     $('investor-flows').setAttribute('aria-busy', 'true');
     $('flow-security').textContent = `${security.name} · ${security.ticker} · ${security.market}`;
     $('flow-asof').textContent = ''; $('flow-warning').hidden = true;
-    if (!['KOSPI', 'KOSDAQ'].includes(security.market)) {
-      state('ETF의 투자자별 매매현황은 현재 수집 대상에 포함되지 않습니다.');
-      $('investor-flows').setAttribute('aria-busy', 'false'); return;
-    }
-    state('투자자별 매매 데이터를 불러오는 중…');
+    const etfSelected=isETF();
+    $('local-flow-title').hidden=etfSelected;$('local-flow-settings').hidden=etfSelected;$('etf-settings').hidden=!etfSelected;
+    $('flow-title').textContent=etfSelected?'ETF 구성종목':'투자자별 매매현황';$('flow-kicker').textContent=etfSelected?'ETF HOLDINGS':'INVESTOR FLOWS';
+    $('flow-notes').textContent=etfSelected?'KRX PDF(납부자산구성내역) 기준입니다. 수량은 1CU 기준이며 ETF 1주당 수량이 아닙니다. 비중 변화는 가격 변동으로도 발생하고, 수량은 설정단위 변경·기업행사의 영향을 받을 수 있어 매수·매도로 단정하지 않습니다. —는 미제공 또는 미편입입니다. 시작·종료 비교는 두 시점의 차이이며, 변동 이력은 연속된 저장 거래일을 비교합니다.':stockNotes;
+    $('flow-retry').textContent='다시 불러오기';
+    state(etfSelected?'ETF 구성종목을 불러오는 중…':'투자자별 매매 데이터를 불러오는 중…');
     try {
       // One fetch for the maximum window; 5/10/15/20 day switches then render locally.
-      const result = await requestJSON('/api/investor-flows?' + new URLSearchParams({ticker: security.ticker, market: security.market, sessions: '20'}), {signal: controller.signal});
+      const query=new URLSearchParams({ticker:security.ticker});
+      if(etfSelected){if(etf.mode!=='date'){if(!etf.start||!etf.end){state('비교할 시작일과 종료일을 지정하세요.');return;}query.set('start',etf.start);query.set('end',etf.end);if(etf.mode==='history'){query.set('mode','history');query.set('filter',etf.filter);query.set('offset',String(historyOffset));query.set('limit','50');}}else if(etf.date)query.set('date',etf.date);}
+      else {query.set('market',security.market);query.set('sessions','20');}
+      const result = await requestJSON((etfSelected?'/api/etf-holdings?':'/api/investor-flows?') + query, {signal: controller.signal});
       if (id !== request) return;
       payload = result; render();
     } catch (error) {
@@ -133,9 +152,40 @@ window.createInvestorFlows = function (root, requestJSON) {
   checkboxes.forEach(input => input.addEventListener('change', render));
   $('flow-side').addEventListener('change', render); $('flow-unit').addEventListener('change', render);
   $('flow-retry').addEventListener('click', load);
+  function syncETFMode() {
+    const mode=$('etf-mode').value,period=mode!=='date';
+    $('etf-date-field').hidden=period;$('etf-compare-fields').hidden=!period;$('etf-filter-controls').hidden=!period;$('etf-changes-field').hidden=mode!=='compare';
+    root.querySelectorAll('[data-etf-mode]').forEach(button=>{const active=button.dataset.etfMode===mode;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1;});
+  }
+  $('etf-mode').addEventListener('change',()=>{
+    const period=$('etf-mode').value!=='date';syncETFMode();
+    const dates=payload?.available_dates || [];
+    if(period&&dates.length){if(!$('etf-end').value)$('etf-end').value=dates.at(-1);if(!$('etf-start').value)$('etf-start').value=dates[Math.max(0,dates.length-21)];}
+  });
+  root.querySelectorAll('[data-etf-mode]').forEach(button=>{
+    button.addEventListener('click',()=>{$('etf-mode').value=button.dataset.etfMode;$('etf-mode').dispatchEvent(new Event('change',{bubbles:true}));$('etf-apply').click();});
+    button.addEventListener('keydown',event=>{const buttons=[...root.querySelectorAll('[data-etf-mode]')],index=buttons.indexOf(button);if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?2:(index+(event.key==='ArrowRight'?1:2))%3;buttons[next].focus();buttons[next].click();});
+  });
+  $('etf-apply').addEventListener('click',()=>{
+    const mode=$('etf-mode').value,date=$('etf-date').value,start=$('etf-start').value,end=$('etf-end').value;
+    if(mode!=='date'&&(!start||!end||start>end)){$('etf-settings-error').hidden=false;$('etf-settings-error').textContent='올바른 시작일·종료일을 입력하세요.';return;}
+    if(mode==='history'&&Date.parse(end)-Date.parse(start)>366*86400000){$('etf-settings-error').hidden=false;$('etf-settings-error').textContent='변동 이력은 최대 366일 범위로 조회하세요.';return;}
+    if(['etf-date','etf-start','etf-end'].some(id=>!$(id).checkValidity()))return;
+    etf={mode,date,start,end,changesOnly:$('etf-changes-only').checked,filter:$('etf-filter').value};historyOffset=0;$('etf-settings-error').hidden=true;if(isETF())load();
+  });
+  $('etf-latest').addEventListener('click',()=>{etf={...etf,mode:'date',date:''};syncETFControls();$('etf-settings-error').hidden=true;if(isETF())load();});
+  $('etf-changes-only').addEventListener('change',()=>{etf.changesOnly=$('etf-changes-only').checked;if(isETF())render();});
+  $('etf-filter').addEventListener('change',()=>{etf.filter=$('etf-filter').value;historyOffset=0;if(isETF()){if(etf.mode==='history')load();else render();}});
+  $('etf-prev').addEventListener('click',()=>{historyOffset=Math.max(0,historyOffset-50);load();});
+  $('etf-next').addEventListener('click',()=>{historyOffset+=50;load();});
   return {
-    setSecurity(value) {security = value; load();},
+    getSettings() {
+      return {flowDays:days,flowSide:$('flow-side').value,flowUnit:$('flow-unit').value,
+        investors:checkboxes.filter(input=>input.checked).map(input=>input.value),etf:{...etf}};
+    },
+    setSecurity(value) {security = value;historyOffset=0; load();},
     applySettings(settings) {
+      if(settings.etf){etf={filter:'all',...settings.etf};historyOffset=0;syncETFControls();}
       if (settings.flowDays !== undefined) days = settings.flowDays;
       if (settings.flowSide !== undefined) $('flow-side').value = settings.flowSide;
       if (settings.flowUnit !== undefined) $('flow-unit').value = settings.flowUnit;

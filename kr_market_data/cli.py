@@ -94,6 +94,9 @@ def main():
     parser = argparse.ArgumentParser(description="Korean daily stock/ETF data collector")
     parser.add_argument("--config", default="config.json")
     commands = parser.add_subparsers(dest="command", required=True)
+    backtest = commands.add_parser('backtest', help='저장 데이터로 로컬 백테스트·자동 탐색 실행')
+    backtest.add_argument('--request', required=True, help='화면에서 내보낸 실행 요청 JSON 파일')
+    backtest.add_argument('--output', help='결과 JSON 저장 경로')
     diagnostic = commands.add_parser("diagnose")
     diagnostic.add_argument("--end", default=latest_candidate())
     diagnostic.add_argument("--history", action="store_true", help="Also compare raw and adjusted history back to configured start")
@@ -111,6 +114,14 @@ def main():
     flows.add_argument("--limit-days", type=int, help="Only the first N trading days in the requested range")
     flows.add_argument("--force", action="store_true", help="Refetch all selected daily partitions")
     commands.add_parser("investor-flow-status", help="Show saved daily flow coverage and latest attempts")
+    holdings = commands.add_parser("collect-etf-holdings", help="ETF 구성종목의 일별 스냅샷 수집")
+    holdings.add_argument("--start", default="2026-01-01", help="시작일, 기본 20260101")
+    holdings.add_argument("--end", help="기준일 YYYYMMDD 또는 YYYY-MM-DD, 생략 시 최근 거래일")
+    holdings.add_argument("--tickers", nargs="+", help="ETF 종목 코드, 생략 시 전체 ETF")
+    holdings.add_argument("--limit", type=int, help="앞 N개 ETF만 수집")
+    holdings.add_argument("--limit-days", type=int, help="앞 N거래일만 수집")
+    holdings.add_argument("--force", action="store_true", help="같은 기준일의 저장 자료도 다시 수집")
+    commands.add_parser("migrate-etf-holdings", help="기존 ETF 구성 이력을 날짜별 Parquet로 이전하고 원본과 대조")
     flow_query = commands.add_parser("query-investor-flows", help="Read stored flows as website-ready JSON")
     flow_query.add_argument("--ticker", required=True)
     flow_query.add_argument("--market", choices=["KOSPI", "KOSDAQ"], default="KOSPI")
@@ -131,6 +142,22 @@ def main():
     args = parser.parse_args()
     config_path = Path(args.config).resolve()
     config = json.loads(config_path.read_text(encoding="utf-8"))
+    if args.command == 'backtest':
+        from .backtest import execute
+        try:
+            raw = Path(args.request).read_text(encoding='utf-8-sig')
+            if len(raw) > 100000:
+                raise ValueError('요청 JSON은 100KB 이하여야 합니다.')
+            payload = json.loads(raw)
+            result = execute(config_path.parent / config['data_dir'], payload.get('request', payload))
+            if args.output:
+                dump(args.output, result)
+            else:
+                print(json.dumps(result, ensure_ascii=False, allow_nan=False))
+            return 2 if any('error' in item for item in result.get('items', [])) else 0
+        except (ValueError, OSError) as exc:
+            print('백테스트 실패: '+str(exc), file=sys.stderr)
+            return 2
     for key, default, minimum in [("refresh_overlap_days", 10, 1),
             ("adjusted_min_overlap_sessions", 3, 1), ("full_refresh_interval_days", 30, 0),
             ("max_periodic_refresh_per_run", 10, 0), ("auto_review_max_requests", 20, 0),
@@ -158,7 +185,21 @@ def main():
                 raise ValueError("Unknown investor code")
         except ValueError as exc:
             parser.error(str(exc))
-    if args.command in ("diagnose", "collect", "collect-investor-flows", "_probe") or (args.command == "review" and (args.recheck or args.repair_candidates)):
+    if args.command == "collect-etf-holdings":
+        from .etf_holdings import date_arg, ticker_arg
+        try:
+            args.start = date_arg(args.start)
+            args.end = date_arg(args.end) if args.end else None
+            args.tickers = [ticker_arg(value) for value in args.tickers] if args.tickers else None
+            if args.limit is not None and args.limit < 1:
+                raise ValueError("--limit는 1 이상이어야 합니다.")
+            if args.limit_days is not None and args.limit_days < 1:
+                raise ValueError("--limit-days는 1 이상이어야 합니다.")
+            if args.end and args.start > args.end:
+                raise ValueError("시작일이 종료일보다 늦습니다.")
+        except ValueError as exc:
+            parser.error(str(exc))
+    if args.command in ("diagnose", "collect", "collect-investor-flows", "collect-etf-holdings", "_probe") or (args.command == "review" and (args.recheck or args.repair_candidates)):
         try:
             ensure_krx_credentials()
         except (RuntimeError, EOFError, KeyboardInterrupt) as exc:
@@ -173,6 +214,36 @@ def main():
         return 0 if result["ok"] else 2
     if args.command == "diagnose":
         return diagnose(config_path, config, args.end, args.history, args.checks)
+    if args.command == "migrate-etf-holdings":
+        from .etf_holdings_storage import migrate_holdings
+        try:
+            result = migrate_holdings(config_path.parent / config["data_dir"])
+            if result["status"] == "migrated":
+                dump(config_path.parent / "reports" / "etf-holdings-migration.json", result)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+        except Exception as exc:
+            print(f"ETF 구성종목 이전 중단: {exc}", file=sys.stderr)
+            return 2
+    if args.command == "collect-etf-holdings":
+        from .etf_holdings import HoldingsStore, collect_holdings
+        holdings_store = None
+        try:
+            provider = PykrxProvider(config["request_interval_seconds"], config["request_timeout_seconds"], config["retry_attempts"])
+            holdings_store = HoldingsStore(config_path.parent / config["data_dir"])
+            result = collect_holdings(provider, holdings_store, config, args.start, args.end, args.tickers, args.limit, args.force, args.limit_days)
+            dump(config_path.parent / "reports" / "etf-holdings.json", result)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 2 if result["failed"] else 0
+        except Exception as exc:
+            print(f"ETF 구성종목 수집 중단: {type(exc).__name__}", file=sys.stderr)
+            from .storage import ValidationError
+            if isinstance(exc, ValidationError):
+                print(str(exc), file=sys.stderr)
+            return 2
+        finally:
+            if holdings_store is not None:
+                holdings_store.db.close()
     if args.command in ("collect-investor-flows", "query-investor-flows", "investor-flow-status"):
         from .investor_flows import FlowCollector, FlowStore, flow_status, query_flows
         root = config_path.parent / config["data_dir"]

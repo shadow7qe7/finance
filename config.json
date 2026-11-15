@@ -13,9 +13,10 @@
   "auto_review_max_requests": 20,
   "auto_repair_max_securities": 2,
   "backtest": {
-    "default_execution_mode": "same_day_signal_same_day_close",
-    "execution_modes": ["same_day_signal_same_day_close", "previous_day_signal_same_day_close"],
-    "reinvest_distributions": true,
+    "default_execution_mode": "close_signal_next_open",
+    "execution_modes": ["close_signal_next_open"],
+    "reinvest_distributions": false,
+    "simulation_basis": "stored_price_synthetic_units",
     "after_hours_simulation": false,
     "universe_basis": "currently_listed_snapshot"
   }

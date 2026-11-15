@@ -84,20 +84,48 @@ class Collector:
                 "pre_first_observation": "unknown_or_pre_listing", "distribution_coverage": "unverified",
                 "etf_adjustment_semantics": "unverified" if market == "ETF" else "not_applicable"}
 
-    def adjusted_compatible(self, old, new, ticker, fetch_start, prior_end, calendar):
+    def adjusted_fetch_start(self, old, ticker, fetch_start, prior_end, calendar):
+        """Include enough saved tradable sessions without requesting years of history."""
+        lower = max(pd.Timestamp(self.config['start_date']), pd.Timestamp(prior_end) - pd.Timedelta(days=60))
+        expected = expected_sessions(calendar[(calendar >= lower) & (calendar <= pd.Timestamp(prior_end))], ticker)
+        usable = old.loc[old.date.isin(expected) & old.tradable & ~old.missing_ohl_with_volume, 'date'].sort_values()
+        minimum = self.config.get('adjusted_min_overlap_sessions', 3)
+        if len(usable) >= minimum:
+            return min(fetch_start, usable.iloc[-minimum].strftime('%Y-%m-%d'))
+        return fetch_start
+
+    def adjusted_overlap_check(self, old, new, ticker, fetch_start, prior_end, calendar):
         old = old.set_index("date")
         new = new.set_index("date")
         expected = expected_sessions(calendar[(calendar >= pd.Timestamp(fetch_start)) &
                                                (calendar <= pd.Timestamp(prior_end))], ticker)
-        if not len(expected) or not expected.isin(old.index).all() or not expected.isin(new.index).all():
-            return False
+        result = {'compatible': False, 'reason': 'missing_dates', 'start': fetch_start,
+                  'end': prior_end, 'expected_sessions': len(expected), 'usable_sessions': 0,
+                  'missing_old': expected.difference(old.index).strftime('%Y-%m-%d').tolist(),
+                  'missing_new': expected.difference(new.index).strftime('%Y-%m-%d').tolist(),
+                  'price_changed_dates': [], 'price_changed_fields': [], 'volume_changed_dates': []}
+        if not len(expected) or result['missing_old'] or result['missing_new']:
+            return result
         a, b = old.loc[expected], new.loc[expected]
         usable = a.tradable & b.tradable & ~a.missing_ohl_with_volume & ~b.missing_ohl_with_volume
-        if int(usable.sum()) < self.config.get("adjusted_min_overlap_sessions", 3):
-            return False
-        fields = ["open", "high", "low", "close", "volume"]
-        # Exact comparison: do not hide a small historical adjustment with tolerance.
-        return bool((a[fields].to_numpy() == b[fields].to_numpy()).all())
+        result['usable_sessions'] = int(usable.sum())
+        fields = ['open', 'high', 'low', 'close']
+        changed = a[fields] != b[fields]
+        result['price_changed_dates'] = expected[changed.any(axis=1)].strftime('%Y-%m-%d').tolist()
+        result['price_changed_fields'] = [field for field in fields if changed[field].any()]
+        result['volume_changed_dates'] = expected[a.volume != b.volume].strftime('%Y-%m-%d').tolist()
+        # Keep exact OHLC checks. Volume revisions are replaced in the overlap,
+        # just like value/change_pct; they alone do not imply a price adjustment.
+        if result['price_changed_dates']:
+            result['reason'] = 'price_changed'
+        elif result['usable_sessions'] < self.config.get('adjusted_min_overlap_sessions', 3):
+            result['reason'] = 'insufficient_sessions'
+        else:
+            result.update(compatible=True, reason='volume_updated' if result['volume_changed_dates'] else 'unchanged')
+        return result
+
+    def adjusted_compatible(self, old, new, ticker, fetch_start, prior_end, calendar):
+        return self.adjusted_overlap_check(old, new, ticker, fetch_start, prior_end, calendar)['compatible']
 
     def collect(self, end=None, limit=None, force=False, series_keys=None):
         from .issues import sync_issues
@@ -154,19 +182,29 @@ class Collector:
                     continue
                 fetch_start = start
                 mode = "full"
+                old = with_quality_flags(pd.read_parquet(self.store.root / prior["path"])) if exists else None
                 if not force and reusable and prior["request_end"] < end and not maintenance:
                     fetch_start = max(start, (pd.Timestamp(prior["last_date"]) - pd.Timedelta(
                         days=self.config["refresh_overlap_days"])).strftime("%Y-%m-%d"))
+                    if basis == 'adjusted':
+                        fetch_start = self.adjusted_fetch_start(old, ticker, fetch_start, prior['request_end'], calendar)
                     mode = "incremental"
-                old = with_quality_flags(pd.read_parquet(self.store.root / prior["path"])) if exists else None
                 self.store.attempt(ticker, market, basis, fetch_start, end, "running", mode)
                 try:
                     frame = normalize_bars(self.provider.bars(compact(fetch_start), compact(end), ticker, market, basis),
                                            ticker, market, basis, fetch_start, end)
-                    if mode == "incremental" and basis == "adjusted" and not self.adjusted_compatible(
-                            old, frame, ticker, fetch_start, prior["request_end"], calendar):
+                    overlap = None
+                    if mode == 'incremental' and basis == 'adjusted':
+                        overlap = self.adjusted_overlap_check(old, frame, ticker, fetch_start, prior['request_end'], calendar)
+                    if overlap and not overlap['compatible']:
                         summary["adjustment_fallbacks"] += 1
-                        print(f"{ticker} adjusted: overlap changed or insufficient; refetching history", flush=True)
+                        if overlap['reason'] == 'price_changed':
+                            reason = f"가격 변경 {len(overlap['price_changed_dates'])}일 ({','.join(overlap['price_changed_fields'])}, 최초 {overlap['price_changed_dates'][0]})"
+                        elif overlap['reason'] == 'insufficient_sessions':
+                            reason = f"정상 비교 거래일 부족 {overlap['usable_sessions']}/{self.config.get('adjusted_min_overlap_sessions', 3)}일"
+                        else:
+                            reason = f"비교 날짜 누락 (기존 {len(overlap['missing_old'])}일, 응답 {len(overlap['missing_new'])}일, 기대 {overlap['expected_sessions']}일)"
+                        print(f"{ticker} adjusted: {reason}; 전체 이력 재조회", flush=True)
                         mode, fetch_start = "full", start
                         self.store.attempt(ticker, market, basis, start, end, "running", "adjustment_fallback")
                         frame = normalize_bars(self.provider.bars(compact(start), compact(end), ticker, market, basis),
@@ -185,7 +223,11 @@ class Collector:
                     quality.update({"last_full_refresh_end": end if mode == "full" else last_full,
                                     "update_mode": mode,
                                     "adjusted_validation": ("overlap_only" if mode == "incremental" else "full_history") if basis == "adjusted" else "not_applicable"})
+                    if overlap is not None:
+                        quality['adjusted_overlap_check'] = overlap
                     self.store.save(frame, ticker, market, basis, start, end, quality)
+                    if overlap and overlap['compatible'] and overlap['volume_changed_dates']:
+                        print(f"{ticker} adjusted: 가격 일치, 거래량 갱신 {len(overlap['volume_changed_dates'])}일; 증분 반영", flush=True)
                     status = "needs_review" if (quality["missing_sessions"] or quality["reference_unavailable"] or
                                                 quality["missing_ohl_with_volume_dates"]) else "success"
                     self.store.attempt(ticker, market, basis, fetch_start, end, status, json.dumps(quality))

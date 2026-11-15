@@ -5,10 +5,35 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>가격 탐색기 · Market Data</title>
   <link rel="stylesheet" href="/price-viewer.css">
+  <link rel="stylesheet" href="/backtest.css">
+  <link rel="stylesheet" href="/viewer-help.css">
 </head>
 <body>
 <header><span class="badge">LOCAL DATA</span><small>MARKET DATA / EXPLORER</small><h1>가격 탐색기</h1><p>최대 10개 차트와 투자자별 매매현황을 함께 살펴보세요.</p></header>
 <main>
+  <section class="card profile-settings" aria-labelledby="profile-title">
+    <h2 id="profile-title">내 설정 프로필</h2>
+    <div class="profile-actions">
+      <label for="profile-select">사용할 프로필<select id="profile-select"></select></label>
+      <label for="profile-name">새 프로필 이름<input id="profile-name" type="text" maxlength="60" placeholder="예: 내 장기투자 차트"></label>
+      <button id="profile-new" type="button">현재 화면을 새 프로필로 저장</button>
+      <button id="profile-delete" type="button">선택한 프로필 삭제</button>
+    </div>
+    <p class="helper">차트·종목·배치·적용한 개별 설정과 공통 설정 입력값을 자동 저장합니다. 로그인 계정이 아닌 이 브라우저 안의 프로필이며, 같은 브라우저를 쓰는 사람도 선택할 수 있습니다.</p>
+    <details><summary>설정 코드로 백업 · 다른 PC에서 불러오기 · 공유</summary>
+      <p class="helper">코드에는 종목 목록과 화면 설정만 포함됩니다. 시세 데이터는 가져오는 PC에 별도로 있어야 합니다. 불러오면 기존 프로필을 유지하고 새 프로필을 추가합니다.</p>
+      <div class="profile-actions"><button id="profile-export" type="button">현재 설정 코드 내보내기</button><button id="profile-copy" type="button">코드 복사</button><button id="profile-import" type="button">코드에서 새 프로필 불러오기</button></div>
+      <label for="profile-code">설정 코드<textarea id="profile-code" rows="6" maxlength="500000" spellcheck="false" placeholder="내보낸 설정 코드를 보관하거나, 공유받은 코드를 여기에 붙여 넣으세요."></textarea></label>
+    </details>
+    <p id="profile-status" class="helper" role="status" aria-live="polite"></p>
+  </section>
+  <div class="viewer-help-actions"><button id="open-help" type="button" data-help-topic="auto" aria-haspopup="dialog" aria-controls="viewer-help">도움말 · 사용 가이드</button></div>
+  <nav class="viewer-tabs" role="tablist" aria-label="화면 선택">
+    <button id="tab-charts" type="button" role="tab" aria-selected="true" aria-controls="view-charts">차트 · 주식 / ETF</button>
+    <button id="tab-etf-search" type="button" role="tab" aria-selected="false" aria-controls="view-etf-search" tabindex="-1">ETF 구성종목 검색</button>
+    <button id="tab-backtest" type="button" role="tab" aria-selected="false" aria-controls="view-backtest" tabindex="-1">백테스트 · 자동 탐색</button>
+  </nav>
+  <div id="view-charts" role="tabpanel" aria-labelledby="tab-charts">
   <section class="card workspace-controls" aria-label="차트 관리">
     <div class="workspace-heading"><div><h2>내 차트 <span id="panel-count">0 / 10</span></h2><p class="helper">각 차트에서 종목과 설정을 따로 선택하세요. 제목이나 이동 손잡이를 다른 차트 위로 드래그하면 두 차트의 위치를 맞바꿉니다.</p></div><div class="workspace-actions"><label for="layout">배치</label><select id="layout"><option value="auto">자동 배치</option><option value="1">1열</option><option value="2">2열</option><option value="3">3열</option><option value="4">4열</option><option value="5">5열</option><option value="6">6열</option><option value="7">7열</option><option value="8">8열</option><option value="9">9열</option><option value="10">10열</option></select><button id="add-panel" type="button" class="primary">+ 차트 추가</button></div></div>
     <p class="helper">열 수를 직접 선택하면 그대로 유지합니다. 화면보다 넓어지면 아래 차트 영역을 가로로 스크롤하세요.</p>
@@ -22,7 +47,8 @@
         <div id="global-dates" class="global-dates" hidden><label>시작일<input id="global-from" type="date"></label><label>종료일<input id="global-to" type="date"></label></div>
       </div>
       <div class="global-fields">
-        <label>매매현황 기간<select id="global-flow-days"><option value="">변경 안 함</option><option value="5">5거래일</option><option value="10">10거래일</option><option value="15">15거래일</option><option value="20">20거래일</option></select></label>
+        <label>투자자 매매현황 기간<select id="global-flow-days"><option value="">변경 안 함</option><option value="5">5거래일</option><option value="10">10거래일</option><option value="15">15거래일</option><option value="20">20거래일</option></select></label>
+        <label>매매현황 · 구성종목 위치<select id="global-detail-position"><option value="">변경 안 함</option><option value="bottom">아래</option><option value="right">오른쪽</option></select></label>
         <label>매매 구분<select id="global-flow-side"><option value="">변경 안 함</option><option value="net">순매수</option><option value="buy">매수</option><option value="sell">매도</option></select></label>
         <label>표시 단위<select id="global-flow-unit"><option value="">변경 안 함</option><option value="value">금액 · 백만원</option><option value="volume">수량 · 주</option></select></label>
         <label>투자자 선택<select id="global-investors"><option value="">변경 안 함</option><option value="basic">개인·외국인·기관합계</option><option value="mixed">개인·외국인·기관 상세</option><option value="institutions">기관 상세만</option><option value="custom">직접 선택</option></select></label>
@@ -50,6 +76,29 @@
   </section>
   <div class="panels-scroll" role="region" aria-label="차트 모음 · 넓은 배치는 가로 스크롤" tabindex="0"><div id="panels" class="panels" data-layout="auto"></div></div>
   <p id="no-panels" class="card helper" hidden>열린 차트가 없습니다. ‘차트 추가’를 눌러 시작하세요.</p>
+  </div>
+  <section id="view-etf-search" class="card etf-search-view" role="tabpanel" aria-labelledby="tab-etf-search" hidden>
+    <h2>원하는 종목이 들어 있는 ETF 찾기</h2>
+    <p class="helper">ETF별 최신 저장 구성에서 검색합니다. 종목명은 부분 일치, 종목 코드는 정확히 일치합니다. 빈 검색식은 수집된 모든 ETF를 표시합니다.</p>
+    <form id="etf-search-form">
+      <label for="etf-search-query">구성종목 조건식</label>
+      <div class="etf-search-input"><input id="etf-search-query" type="text" maxlength="500" autocomplete="off" spellcheck="false" placeholder="예: (005930 OR 000660) AND NOT 005380" aria-describedby="etf-search-help"><button type="submit" class="primary">ETF 검색</button></div>
+      <div class="etf-search-operators" role="group" aria-label="검색 연산자 삽입"><button type="button" data-search-token=" AND ">AND · 모두 포함</button><button type="button" data-search-token=" OR ">OR · 하나 이상</button><button type="button" data-search-token="NOT ">NOT · 제외</button><button type="button" data-search-token="(">(</button><button type="button" data-search-token=")">)</button></div>
+      <p id="etf-search-help" class="helper">계산 순서: 괄호 → NOT → AND → OR. 공백이 있는 이름은 큰따옴표로 감싸세요: "SK 하이닉스". 이름이 비슷한 종목을 구분하려면 코드를 사용하세요.</p>
+      <div class="etf-search-examples"><span>예시</span><button type="button" data-search-example="삼성전자 AND SK하이닉스">삼성전자와 SK하이닉스 모두</button><button type="button" data-search-example="(삼성전자 OR SK하이닉스) AND NOT 현대차">둘 중 하나 포함 · 현대차 제외</button><button type="button" data-search-example="005930 AND NOT 005935">삼성전자 포함 · 삼성전자우 제외</button></div>
+      <div class="etf-search-sorting">
+        <label for="etf-search-weight-term">비중 기준 <select id="etf-search-weight-term"><option value="">일치한 포함 종목 합산</option></select></label>
+        <label for="etf-search-sort">결과 정렬 <select id="etf-search-sort"><option value="weight_desc">비중 높은 순</option><option value="weight_asc">비중 낮은 순</option><option value="ticker">ETF 코드순</option></select></label>
+      </div>
+      <p class="helper">검색 후 포함 조건별 비중도 선택할 수 있습니다. 같은 구성종목은 중복 합산하지 않으며, 이름으로 여러 종목이 일치하면 모두 합산합니다. 비중 미제공은 맨 뒤에 표시합니다. 포함 조건이 없으면 ETF 코드순입니다.</p>
+    </form>
+    <p id="etf-search-coverage" class="helper"></p><p id="etf-search-status" role="status" aria-live="polite"></p>
+    <div id="etf-search-results" hidden>
+      <div class="flow-table-wrap" role="region" aria-label="ETF 검색 결과" tabindex="0"><table class="flow-table etf-search-table"><thead><tr><th>ETF</th><th>구성 기준일</th><th>일치한 포함 조건의 구성종목</th><th id="etf-search-weight-title">합산 비중</th><th>차트</th></tr></thead><tbody id="etf-search-body"></tbody></table></div>
+      <div class="etf-search-pagination"><button id="etf-search-prev" type="button">이전</button><span id="etf-search-page"></span><button id="etf-search-next" type="button">다음</button></div>
+    </div>
+  </section>
+  <section id="view-backtest" class="card" role="tabpanel" aria-labelledby="tab-backtest" hidden></section>
   <footer>로컬 저장 데이터 조회 전용 · 실시간 시세가 아닙니다. 가격 변화율에는 배당·분배금 재투자가 포함되지 않습니다.</footer>
 </main>
 <template id="panel-template">
@@ -62,11 +111,27 @@
   <h3>이 차트만 설정</h3><p class="helper">여기서 바꾼 값은 이 종목 차트에만 적용됩니다. 보조지표의 숫자를 바꾼 후에는 ‘지표 적용’을 누르세요.</p>
   <h4>가격 · 차트 종류 · 기간</h4><div id="local-price-settings" class="local-price-settings"></div>
   <div id="local-indicator-settings"></div>
-  <h4>투자자 매매현황</h4><div id="local-flow-settings"></div>
+  <h4 id="local-flow-title">투자자 매매현황</h4><div id="local-flow-settings"></div>
+  <section id="etf-settings" class="etf-inline-settings" hidden>
+    <div class="etf-view-tabs" role="tablist" aria-label="ETF 구성종목 보기"><button id="etf-tab-date" type="button" role="tab" data-etf-mode="date" aria-selected="true" aria-controls="etf-result">특정 날짜 구성</button><button id="etf-tab-compare" type="button" role="tab" data-etf-mode="compare" aria-selected="false" aria-controls="etf-result" tabindex="-1">시작·종료 비교</button><button id="etf-tab-history" type="button" role="tab" data-etf-mode="history" aria-selected="false" aria-controls="etf-result" tabindex="-1">기간 중 변동 이력</button></div>
+    <div class="flow-controls"><label hidden>보기<select id="etf-mode"><option value="date">특정 날짜 구성</option><option value="compare">시작일 ↔ 종료일 비교</option><option value="history">기간 중 변동 이력</option></select></label>
+      <label id="etf-date-field">기준일 · 빈칸은 최신 저장일<input id="etf-date" type="date"></label>
+      <div id="etf-compare-fields" class="global-dates" hidden><label>시작일<input id="etf-start" type="date"></label><label>종료일<input id="etf-end" type="date"></label></div>
+      <button id="etf-apply" type="button">조회</button><button id="etf-latest" type="button">최신 구성</button>
+    </div><div id="etf-filter-controls" class="etf-filter-controls" hidden><label>변화 필터<select id="etf-filter"><option value="all">전체</option><option value="added">편입</option><option value="removed">편출</option><option value="increased">비중 증가</option><option value="decreased">비중 감소</option></select></label><label id="etf-changes-field" class="indicator-toggle"><input id="etf-changes-only" type="checkbox" checked>변동 종목만 표시</label></div>
+    <p id="etf-dates" class="helper"></p><p id="etf-settings-error" class="indicator-error" role="status" hidden></p>
+  </section>
 </section>
 <div id="status" role="status" aria-live="polite"></div><button id="price-retry" type="button" hidden>가격 다시 불러오기</button>
-<div id="panel-display">
-<section class="card"><div id="empty" class="empty"><div><b>어떤 종목을 살펴볼까요?</b>검색어를 입력하고 자동완성 목록에서 선택하세요.</div></div>
+<div class="detail-layout-controls">
+  <label for="detail-position">매매현황 · 구성종목 위치<select id="detail-position"><option value="bottom">아래</option><option value="right">오른쪽</option></select></label>
+  <label for="detail-size">표 영역 <output id="detail-size-label" for="detail-size">35%</output><input id="detail-size" type="range" min="20" max="70" step="1" value="35"></label>
+  <label for="display-height">전체 창 높이 <output id="display-height-label" for="display-height">1100px</output><input id="display-height" type="range" min="600" max="1800" step="20" value="1100"></label>
+  <button id="detail-layout-reset" type="button">배치 초기화</button>
+  <p class="helper">경계선을 드래그하거나 슬라이더로 크기를 조절하세요. 아래 배치는 위·아래, 오른쪽 배치는 좌·우로 조절합니다. 좁은 패널의 오른쪽 배치는 가로로 스크롤할 수 있습니다.</p>
+</div>
+<div class="panel-display-scroll"><div id="panel-display" class="panel-display" data-detail-position="bottom">
+<section id="price-viewport" class="card price-viewport" aria-label="가격 차트 영역" tabindex="0"><div id="empty" class="empty"><div><b>어떤 종목을 살펴볼까요?</b>검색어를 입력하고 자동완성 목록에서 선택하세요.</div></div>
 <div id="content" hidden><div class="titlebar"><div><h2 id="name"></h2><div id="subtitle" class="sub"></div></div><span id="asof" class="sub"></span></div>
 <div class="stats"><div class="stat"><small>선택 기간 마지막 종가</small><strong id="last">—</strong></div><div class="stat"><small>기간 종가 변화율</small><strong id="change">—</strong></div><div class="stat"><small>기간 최고 종가</small><strong id="high">—</strong></div><div class="stat"><small>기간 최저 종가</small><strong id="low">—</strong></div></div>
 <div class="controls"><div><label for="from">시작일</label><input id="from" type="date"></div><span style="padding-bottom:12px;color:#99aaa1">—</span><div><label for="to">종료일</label><input id="to" type="date"></div><button id="apply">적용</button><div class="quick"><button data-months="1">1개월</button><button data-months="3">3개월</button><button data-months="12">1년</button><button data-months="0">전체</button></div></div>
@@ -84,8 +149,10 @@
 <div id="extra-indicator-panes"></div>
 <div class="navigator" id="navigator" title="양 끝을 드래그해 기간 조절 · 선택 영역을 드래그해 이동"><canvas id="overview" aria-label="전체 기간 선택 막대"></canvas></div><div class="range-labels"><span id="earliest"></span><span>양 끝 드래그: 기간 조절 · 가운데 드래그: 이동</span><span id="latest"></span></div>
 <div id="notice" class="notice"></div><details id="daily"><summary>선택 기간의 일별 가격 보기</summary><div class="tablewrap"><table><thead><tr><th>날짜</th><th>시가</th><th>고가</th><th>저가</th><th>종가</th><th>거래량</th></tr></thead><tbody id="rows"></tbody></table></div></details></div></section>
-<section id="investor-flows" class="card flows" aria-labelledby="flow-title" hidden>
-  <div class="flow-heading"><div><div class="flow-kicker">INVESTOR FLOWS</div><h2 id="flow-title">투자자별 매매현황</h2><div class="sub" id="flow-security"></div></div><span class="sub" id="flow-asof"></span></div>
+<div id="detail-divider" class="detail-divider" role="separator" tabindex="0" aria-label="차트와 매매현황·구성종목 사이 크기 조절" aria-controls="investor-flows" aria-orientation="horizontal" aria-valuemin="20" aria-valuemax="70" aria-valuenow="35" hidden></div>
+<section id="investor-flows" class="card flows" aria-labelledby="flow-title" tabindex="0" hidden>
+  <div class="flow-heading"><div><div id="flow-kicker" class="flow-kicker">INVESTOR FLOWS</div><h2 id="flow-title">투자자별 매매현황</h2><div class="sub" id="flow-security"></div></div><span class="sub" id="flow-asof"></span></div>
+  <div id="etf-controls-slot"></div>
   <div class="flow-controls">
     <div><label>표시 기간</label><div class="flow-periods" role="group" aria-label="표시 거래일 수"><button type="button" data-flow-days="5" aria-pressed="true">5거래일</button><button type="button" data-flow-days="10" aria-pressed="false">10거래일</button><button type="button" data-flow-days="15" aria-pressed="false">15거래일</button><button type="button" data-flow-days="20" aria-pressed="false">20거래일</button></div></div>
     <div class="flow-measure"><label for="flow-side">매매 구분</label><select id="flow-side"><option value="net">순매수</option><option value="buy">매수</option><option value="sell">매도</option></select></div>
@@ -98,14 +165,20 @@
   </div>
   <div id="flow-state" class="flow-state" role="status" aria-live="polite"></div><button id="flow-retry" type="button" class="flow-retry" hidden>다시 불러오기</button>
   <div id="flow-result" hidden><div class="flow-meta"><span id="flow-range"></span><span class="flow-legend" id="flow-legend"><span class="flow-up">+ 순매수</span><span class="flow-down">− 순매도</span></span></div><div class="flow-table-wrap" role="region" aria-label="투자자별 일별 매매현황" tabindex="0"><table class="flow-table"><caption id="flow-caption"></caption><thead id="flow-head"></thead><tbody id="flow-body"></tbody></table></div></div>
-  <p id="flow-warning" class="flow-warning" hidden></p><p class="flow-notes">최근 수집 거래일 기준으로 표시합니다. 차트의 가격 기준·선택 기간과 별도로 조회합니다.<br>외국인은 외국인·기타외국인의 합계입니다. 기관합계에는 아래 기관 세부 분류가 포함되므로 함께 더하지 않습니다. 미수집 값은 —로 표시합니다.</p>
+  <div id="etf-result" role="tabpanel" aria-labelledby="etf-tab-date" hidden><p id="etf-summary" class="flow-meta"></p><div class="flow-table-wrap" role="region" aria-label="ETF 구성종목" tabindex="0"><table class="flow-table etf-analysis-table"><caption id="etf-caption"></caption><thead id="etf-head"></thead><tbody id="etf-body"></tbody></table></div><div id="etf-pagination" class="etf-search-pagination" hidden><button id="etf-prev" type="button">이전</button><span id="etf-page"></span><button id="etf-next" type="button">다음</button></div></div>
+  <p id="flow-warning" class="flow-warning" hidden></p><p id="flow-notes" class="flow-notes">최근 수집 거래일 기준으로 표시합니다. 차트의 가격 기준·선택 기간과 별도로 조회합니다.<br>외국인은 외국인·기타외국인의 합계입니다. 기관합계에는 아래 기관 세부 분류가 포함되므로 함께 더하지 않습니다. 미수집 값은 —로 표시합니다.</p>
 </section>
- </div></div>
+ </div></div></div>
   </article>
 </template>
+<script src="/etf-analysis.js"></script>
 <script src="/investor-flows.js"></script>
 <script src="/indicators.js"></script>
 <script src="/price-panel.js"></script>
+<script src="/backtest.js"></script>
+<script src="/viewer-profiles.js"></script>
+<script src="/etf-search.js"></script>
 <script src="/price-viewer.js"></script>
+<script src="/viewer-help.js"></script>
 </body>
 </html>

@@ -12,6 +12,7 @@ window.createPricePanel = function (root, requestJSON) {
     if (open) root.querySelector('.indicator-settings').open = true;
   }
   function setPanelVisibility(visible) {
+    if(!visible)finishDetailDrag();
     panelVisible = visible;
     $('panel-body').hidden = !visible;
     $('panel-visibility-toggle').setAttribute('aria-pressed',String(visible));
@@ -23,7 +24,7 @@ window.createPricePanel = function (root, requestJSON) {
   // Reuse the same controls and event handlers in an explicit per-panel settings area.
   $('local-price-settings').append($('basis').parentElement, root.querySelector('.chart-modes').parentElement, root.querySelector('.controls'));
   $('local-indicator-settings').append(root.querySelector('.indicator-settings'));
-  $('local-flow-settings').append(root.querySelector('.flow-controls'), root.querySelector('.flow-filters'));
+  $('local-flow-settings').append($('investor-flows').querySelector(':scope > .flow-controls'), $('investor-flows').querySelector(':scope > .flow-filters'));
   $('panel-settings-toggle').addEventListener('click', () => {
     const open = !panelVisible || $('panel-settings').hidden;
     if(open) setPanelVisibility(true);
@@ -35,8 +36,11 @@ window.createPricePanel = function (root, requestJSON) {
     }
   });
   let catalog = [], matches = [], highlight = -1, selected = null;
+  let catalogResult = null, pendingSecurity = null;
   let data = [], missing = new Set(), range = [0, 0], shown = [], loadId = 0, drag = null;
   let controller = null, destroyed = false, basisPreference = 'raw';
+  const defaultDetailLayout={position:'bottom',bottomSize:35,rightSize:40,height:1100};
+  let detailLayout={...defaultDetailLayout},detailDrag=null;
   let period = {months: 12};
   const ok = r => !r.warning && r.close > 0;
   let indicatorSettings = MarketIndicators.normalize({});
@@ -115,10 +119,59 @@ window.createPricePanel = function (root, requestJSON) {
     $('search').setAttribute('aria-expanded', 'false');
     $('search').removeAttribute('aria-activedescendant');
   }
+  function syncDetailLayout() {
+    const right=detailLayout.position==='right',size=detailLayout[right?'rightSize':'bottomSize'];
+    const display=$('panel-display'),divider=$('detail-divider');
+    display.dataset.detailPosition=detailLayout.position;
+    display.style.setProperty('--detail-size',size+'fr');display.style.setProperty('--price-size',(100-size)+'fr');
+    display.style.setProperty('--display-height',detailLayout.height+'px');
+    $('detail-position').value=detailLayout.position;$('detail-size').value=size;
+    $('detail-size-label').value=size+'%';$('detail-size').setAttribute('aria-valuetext',(right?'표 너비 ':'표 높이 ')+size+'%');
+    $('display-height').value=detailLayout.height;$('display-height-label').value=detailLayout.height+'px';
+    divider.setAttribute('aria-orientation',right?'vertical':'horizontal');divider.setAttribute('aria-valuenow',String(size));
+    divider.setAttribute('aria-valuetext',(right?'표 너비 ':'표 높이 ')+size+'%');
+    divider.title=right?'좌우 드래그 또는 ← → 키로 표 너비 조절':'위아래 드래그 또는 ↑ ↓ 키로 표 높이 조절';
+    draw();
+  }
+  function setDetailSize(value) {
+    detailLayout[detailLayout.position==='right'?'rightSize':'bottomSize']=Math.max(20,Math.min(70,Math.round(value)));
+    syncDetailLayout();
+  }
+  function finishDetailDrag() {
+    const pointerId=detailDrag?.pointerId;detailDrag=null;$('detail-divider').classList.remove('resizing');
+    if(pointerId!==undefined&&$('detail-divider').hasPointerCapture?.(pointerId))$('detail-divider').releasePointerCapture(pointerId);
+  }
+  $('detail-position').addEventListener('change',()=>{finishDetailDrag();detailLayout.position=$('detail-position').value;syncDetailLayout();});
+  $('detail-size').addEventListener('input',()=>setDetailSize(Number($('detail-size').value)));
+  $('display-height').addEventListener('input',()=>{finishDetailDrag();detailLayout.height=Number($('display-height').value);syncDetailLayout();});
+  $('detail-layout-reset').addEventListener('click',()=>{finishDetailDrag();detailLayout={...defaultDetailLayout};syncDetailLayout();});
+  $('detail-divider').addEventListener('pointerdown',event=>{
+    if(event.button!==0||detailDrag)return;
+    const right=detailLayout.position==='right',rect=$('panel-display').getBoundingClientRect();
+    const extent=(right?rect.width:rect.height)-12;
+    if(extent<=0)return;
+    detailDrag={pointerId:event.pointerId,right,start:right?event.clientX:event.clientY,extent,size:detailLayout[right?'rightSize':'bottomSize']};
+    $('detail-divider').setPointerCapture(event.pointerId);$('detail-divider').classList.add('resizing');$('detail-divider').focus();event.preventDefault();
+  });
+  $('detail-divider').addEventListener('pointermove',event=>{
+    if(!detailDrag||event.pointerId!==detailDrag.pointerId)return;
+    setDetailSize(detailDrag.size-((detailDrag.right?event.clientX:event.clientY)-detailDrag.start)/detailDrag.extent*100);
+  });
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])$('detail-divider').addEventListener(type,event=>{
+    if(detailDrag&&event.pointerId===detailDrag.pointerId){finishDetailDrag();$('detail-divider').dispatchEvent(new Event('change',{bubbles:true}));}
+  });
+  $('detail-divider').addEventListener('keydown',event=>{
+    const right=detailLayout.position==='right',increase=right?'ArrowLeft':'ArrowUp',decrease=right?'ArrowRight':'ArrowDown';
+    if(![increase,decrease,'Home','End'].includes(event.key))return;
+    event.preventDefault();finishDetailDrag();
+    const value=Number($('detail-size').value);
+    setDetailSize(event.key==='Home'?20:event.key==='End'?70:value+(event.key===increase?2:-2));
+  });
   function search() {
-    const q = $('search').value.trim().toLowerCase();
-    matches = catalog.filter(x => !q || x.name.toLowerCase().includes(q) || x.ticker.includes(q))
-      .sort((a,b) => Number(b.name.toLowerCase().startsWith(q)) - Number(a.name.toLowerCase().startsWith(q))).slice(0,40);
+    const key = value => String(value??'').normalize('NFKC').toLowerCase().replace(/\s+/g,'');
+    const q = key($('search').value);
+    matches = catalog.filter(x => !q || key(x.name).includes(q) || key(x.ticker).includes(q))
+      .sort((a,b) => Number(key(b.name).startsWith(q)) - Number(key(a.name).startsWith(q))).slice(0,40);
     highlight = -1;
     $('results').replaceChildren();
     for (const [i, x] of matches.entries()) {
@@ -155,6 +208,7 @@ window.createPricePanel = function (root, requestJSON) {
 
   function choose(x) {
     selected = x; $('search').value = x.name + ' · ' + x.ticker; closeSearch();
+    $('panel-display').classList.add('has-security');$('detail-divider').hidden=false;
     root.querySelector('[data-panel-title]').textContent = x.name + ' · ' + x.ticker;
     $('basis').replaceChildren();
     const options = x.market === 'ETF' ? [['etf_provider', 'ETF 제공 가격']] : [['raw', '원주가'], ['adjusted', '수정주가']];
@@ -215,7 +269,7 @@ window.createPricePanel = function (root, requestJSON) {
       for (const key of ['last', 'high', 'low', 'change']) $(key).textContent = '—';
       $('rows').replaceChildren(); $('tooltip').hidden = true; $('notice').textContent = '';
       syncIndicatorDisplay();
-      if (panelVisible) {
+      if (panelVisible && !root.closest('[hidden]')) {
         surface('chart'); drawOverview();
         surface('volume-chart'); surface('rsi-chart');
         for(const spec of extraPanes)surface(spec.id+'-chart');
@@ -376,7 +430,7 @@ function candles(ctx,arr,x,y,plotWidth){
   });
 }
 function draw() {
-  if (!shown.length || $('content').hidden || !panelVisible || destroyed) return;
+  if (!shown.length || $('content').hidden || !panelVisible || root.closest('[hidden]') || destroyed) return;
   const {ctx,w,h} = surface('chart'), left=70, right=18, top=20, bottom=34;
   const values = chartMode==='candle' ? shown.filter(candleOK).flatMap(r=>[r.low,r.high,r.open,r.close]) : shown.filter(ok).map(r=>r.close);
   if (indicatorSettings.maEnabled) for (const n of indicatorSettings.maPeriods) {
@@ -450,14 +504,45 @@ $('navigator').addEventListener('pointerdown',e=>{if(!data.length)return;const i
 
   return {
     root,
+    redraw() {if(data.length)applyPeriod();},
+    openSecurity(value) {setPanelVisibility(true);if(selected?.ticker!==value.ticker||selected?.market!==value.market)choose(value);},
+    getState() {
+      const security=selected || pendingSecurity;
+      return {security:security?{ticker:security.ticker,market:security.market}:null,
+        settings:{basis:basisPreference,chartMode,period:{...period},indicators:{...indicatorSettings},detailLayout:{...detailLayout},...flows.getSettings()},
+        visible:panelVisible,settingsOpen:!$('panel-settings').hidden,dailyOpen:$('daily').open};
+    },
+    restoreState(state) {
+      this.applySettings(state.settings);
+      setPanelVisibility(state.visible);setSettingsOpen(state.visible && state.settingsOpen);
+      $('daily').open=state.dailyOpen;
+      pendingSecurity=state.security;
+      if(catalogResult)this.setCatalog(catalogResult);
+    },
     setCatalog(result) {
       catalog = result.items;
+      catalogResult = result;
       $('search').disabled = false;
       $('catalog').textContent = `저장된 ${catalog.length.toLocaleString()}종목 · 최신 목록 ${result.as_of} · ↑↓ / Enter로 선택`;
+      if(pendingSecurity) {
+        const identity=pendingSecurity;pendingSecurity=null;
+        const security=catalog.find(item=>item.ticker===identity.ticker && item.market===identity.market);
+        if(security)choose(security);
+        else {
+          selected={...identity,name:identity.ticker};
+          root.querySelector('[data-panel-title]').textContent=identity.ticker+' · '+identity.market;
+          $('search').value=identity.ticker;
+          $('status').textContent='저장된 설정의 종목이 현재 목록에 없습니다. 다른 종목을 선택하세요.';
+        }
+      }
     },
     catalogError(message) {$('catalog').textContent = message;},
-    validateSettings(settings) {if(settings.indicators)MarketIndicators.normalize({...indicatorSettings,...settings.indicators});},
+    validateSettings(settings) {
+      if(settings.indicators)MarketIndicators.normalize({...indicatorSettings,...settings.indicators});
+      if(settings.detailLayout&&!['bottom','right'].includes(settings.detailLayout.position))throw Error('매매현황·구성종목 위치가 올바르지 않습니다.');
+    },
     applySettings(settings) {
+      if(settings.detailLayout){finishDetailDrag();detailLayout={...detailLayout,...settings.detailLayout};syncDetailLayout();}
       if (settings.period) period = {...settings.period};
       if (settings.chartMode) setMode(settings.chartMode);
       flows.applySettings(settings);
@@ -473,6 +558,7 @@ $('navigator').addEventListener('pointerdown',e=>{if(!data.length)return;const i
       else if (settings.period) applyPeriod();
     },
     destroy() {
+      finishDetailDrag();
       destroyed = true; loadId++; controller?.abort(); flows.destroy();
       resizeObserver.disconnect(); document.removeEventListener('click', outsideClick);
       data = []; shown = []; catalog = []; matches = []; drag = null;

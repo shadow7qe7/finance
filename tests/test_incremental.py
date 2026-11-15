@@ -49,6 +49,72 @@ class IncrementalTests(unittest.TestCase):
         self.assertEqual(frame.date.min(), pd.Timestamp('2024-01-02'))
         self.assertEqual([c[0] for c in self.provider.calls if c[2:] == ('005930', 'adjusted')], ['20240108', '20240102'])
 
+    def test_volume_revision_updates_overlap_without_full_history(self):
+        self.collect('2024-01-10')
+        original = self.provider.bars
+        def revised(s, e, t, m, b):
+            f = original(s, e, t, m, b)
+            if b == 'adjusted':
+                f.loc[pd.Timestamp('2024-01-10'), '거래량'] = 348
+            return f
+        self.provider.bars = revised
+        self.provider.calls.clear()
+        result = self.collect('2024-01-11')
+        self.assertEqual(result['adjustment_fallbacks'], 0)
+        self.assertEqual(result['full_refresh'], 0)
+        self.assertEqual(result['incremental'], 5)
+        self.assertEqual([c[0] for c in self.provider.calls if c[2:] == ('005930', 'adjusted')], ['20240108'])
+        row = self.store.previous('005930', 'KOSPI', 'adjusted')
+        saved = pd.read_parquet(self.store.root / row['path']).set_index('date')
+        self.assertEqual(saved.loc['2024-01-10', 'volume'], 348)
+        self.assertEqual(saved.loc['2024-01-02', 'volume'], 20)
+        self.assertEqual(saved.index.max(), pd.Timestamp('2024-01-11'))
+        quality = json.loads(row['quality_json'])
+        self.assertEqual(quality['last_full_refresh_end'], '2024-01-10')
+        self.assertEqual(quality['adjusted_overlap_check']['volume_changed_dates'], ['2024-01-10'])
+
+    def test_one_won_price_revision_still_requires_full_refresh(self):
+        self.collect('2024-01-10')
+        original = self.provider.bars
+        def revised(s, e, t, m, b):
+            f = original(s, e, t, m, b)
+            if b == 'adjusted':
+                f['고가'] += 1
+            return f
+        self.provider.bars = revised
+        result = self.collect('2024-01-11')
+        self.assertEqual(result['adjustment_fallbacks'], 2)
+        row = self.store.previous('005930', 'KOSPI', 'adjusted')
+        self.assertTrue((pd.read_parquet(self.store.root / row['path']).high == 111).all())
+        check = json.loads(row['quality_json'])['adjusted_overlap_check']
+        self.assertEqual(check['reason'], 'price_changed')
+        self.assertEqual(check['price_changed_fields'], ['high'])
+
+    def test_short_window_expands_to_saved_trading_sessions(self):
+        self.collect('2024-01-08')  # Monday: a two-calendar-day overlap has only one session.
+        self.provider.calls.clear()
+        result = self.collect('2024-01-09')
+        self.assertEqual(result['adjustment_fallbacks'], 0)
+        self.assertEqual(result['full_refresh'], 0)
+        self.assertEqual([c[0] for c in self.provider.calls if c[2:] == ('005930', 'adjusted')], ['20240104'])
+        self.assertEqual([c[0] for c in self.provider.calls if c[2:] == ('005930', 'raw')], ['20240106'])
+
+    def test_long_suspension_does_not_expand_into_years_of_history(self):
+        self.collect('2024-01-10')
+        original = self.provider.bars
+        def suspended(s, e, t, m, b):
+            f = original(s, e, t, m, b)
+            f.loc[f.index > pd.Timestamp('2024-01-10'), '거래량'] = 0
+            return f
+        self.provider.bars = suspended
+        self.collect('2024-05-10', force=True)
+        self.provider.calls.clear()
+        result = self.collect('2024-05-13')
+        self.assertEqual(result['adjustment_fallbacks'], 2)
+        self.assertEqual([c[0] for c in self.provider.calls if c[2:] == ('005930', 'adjusted')], ['20240508', '20240102'])
+        q = json.loads(self.store.previous('005930', 'KOSPI', 'adjusted')['quality_json'])
+        self.assertEqual(q['adjusted_overlap_check']['reason'], 'insufficient_sessions')
+
     def test_legacy_files_without_flag_column_update_without_full_download(self):
         self.collect('2024-01-10')
         for row in self.store.db.execute('SELECT * FROM series').fetchall():

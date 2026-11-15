@@ -7,7 +7,7 @@ name = "kr-market-data"
 version = "0.1.0"
 description = "Korean stock and ETF daily data collection for close-based backtests"
 requires-python = ">=3.11"
-dependencies = ["pykrx==1.2.9", "pandas>=2.2,<3", "pyarrow>=18,<24", "duckdb>=1.2,<2", "tzdata"]
+dependencies = ["pykrx==1.2.9", "pandas>=2.2,<3", "pyarrow>=18,<24", "duckdb>=1.2,<2", "tzdata", "optuna==4.5.0"]
 
 [project.scripts]
 kr-data = "kr_market_data.cli:main"
