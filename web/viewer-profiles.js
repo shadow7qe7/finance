@@ -73,14 +73,14 @@ window.createViewerProfiles = function (options) {
           indicators:MarketIndicators.normalize(indicators),flowDays:oneOf(s.flowDays,[5,10,15,20],'수급 기간'),
           flowSide:oneOf(s.flowSide,['net','buy','sell'],'매매 구분'),flowUnit:oneOf(s.flowUnit,['value','volume'],'수급 단위'),investors:[...new Set(s.investors)],etf,detailLayout}};
     });
-    const activeTab=oneOf(value.activeTab===undefined?'charts':value.activeTab,['charts','etf-search','backtest'],'화면 탭');
+    const activeTab=oneOf(value.activeTab===undefined?'charts':value.activeTab,['charts','etf-search','backtest','investor-portfolio'],'화면 탭');
     const backtest=window.BacktestSettings.validate(value.backtest);
     const etfQuery=value.etfQuery===undefined?'':value.etfQuery;
     requireValue(typeof etfQuery==='string'&&etfQuery.length<=500,'ETF 검색식은 500자 이하로 입력하세요.');
     const etfSort=oneOf(value.etfSort===undefined?'weight_desc':value.etfSort,['weight_desc','weight_asc','ticker'],'ETF 정렬');
     const etfWeightTerm=value.etfWeightTerm===undefined?'':value.etfWeightTerm;
     requireValue(typeof etfWeightTerm==='string'&&etfWeightTerm.length<=100,'ETF 비중 기준은 100자 이하로 입력하세요.');
-    return {layout,globalValues,globalOpen:bool(value.globalOpen),panels,activeTab,etfQuery,etfSort,etfWeightTerm,backtest};
+    return {layout,globalValues,globalOpen:bool(value.globalOpen),panels,activeTab,etfQuery,etfSort,etfWeightTerm,backtest,portfolio:window.InvestorPortfolioSettings.validate(value.portfolio)};
   }
   function captureGlobals() {
     return Object.fromEntries(fields.map(({node,key})=>[key,node.type==='checkbox'?node.checked:node.value]));
@@ -191,7 +191,7 @@ window.createViewerProfiles = function (options) {
   }));
   for(const type of ['input','change','click','keydown','pointerup','pointercancel','drop','toggle']) {
     document.addEventListener(type,event=>{
-      if(event.target instanceof Element && (event.target.closest('#panels, #global-settings, #etf-search-form, #view-backtest, .viewer-tabs')||['layout','add-panel'].includes(event.target.id)))schedule();
+      if(event.target instanceof Element && (event.target.closest('#panels, #global-settings, #etf-search-form, #view-backtest, #view-investor-portfolio, .viewer-tabs')||['layout','add-panel'].includes(event.target.id)))schedule();
     },true);
   }
   window.addEventListener('pagehide',save);

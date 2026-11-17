@@ -16,6 +16,7 @@ const pricePayload = ticker => ({as_of:dates.at(-1),missing_sessions:[],items:da
 const flowPayload = ticker => ({as_of:dates.at(-1),stored_dates:dates.slice(-20),unresolved_attempts:[],items:dates.slice(-20).flatMap(date=>codes.map(investor=>({date,investor,net_value:'9007199254740993',buy_value:'9007199254740998',sell_value:'5',net_volume:String(Number(ticker)),buy_volume:'10',sell_volume:'1'})))});
 const holdingsPayload = () => ({as_of:dates.at(-1),available_dates:dates.slice(-20),latest_attempt:null,comparison:null,
   items:[{code:'005930',name:'삼성전자',quantity:'10',weight:'35.5',amount:'9007199254740993'},{code:'',name:'현금',quantity:null,weight:null,amount:'0'}]});
+const portfolioPayload=()=>({start:'2026-01-02',end:'2026-10-12',label:'개인',coverage:[{market:'KOSPI',days:188,first:'2026-01-02',last:'2026-10-12',available_first:'2026-01-02',available_last:'2026-10-12',missing_known_dates:[]}],unresolved_attempts:[],items:Array.from({length:205},(_,i)=>({market:'KOSPI',ticker:String(i+1).padStart(6,'0'),name:'종목 '+i,summed_days:188,incomplete_days:0,buy_value:String(9007199254740993n+BigInt(i)),sell_value:i===204?'9007199254741993':'0',net_value:i===204?'-796':String(9007199254740993n+BigInt(i)),buy_volume:String(i+1),sell_volume:i===204?'1000':'0',net_volume:i===204?'-795':String(i+1)}))});
 const flush = async () => {await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));};
 
 async function harness({deferred=false,fetchImpl=null,storage=null,storageUnavailable=false}={}) {
@@ -39,7 +40,7 @@ async function harness({deferred=false,fetchImpl=null,storage=null,storageUnavai
     if (deferred && parsed.pathname!=='/api/securities') return new Promise(resolve=>pending.push({url:parsed,signal:options.signal,resolve:(value=payload)=>resolve({ok:true,json:async()=>value})}));
     return {ok:true,json:async()=>payload};
   };
-  for (const file of ['etf-analysis.js','investor-flows.js','indicators.js','price-panel.js','backtest.js','viewer-profiles.js','etf-search.js','price-viewer.js','viewer-help.js']) w.eval(fs.readFileSync(path.join(root,'web',file),'utf8'));
+  for (const file of ['etf-analysis.js','investor-flows.js','investor-portfolio.js','indicators.js','price-panel.js','backtest.js','viewer-profiles.js','etf-search.js','price-viewer.js','viewer-help.js']) w.eval(fs.readFileSync(path.join(root,'web',file),'utf8'));
   await flush();
   const $ = id=>w.document.getElementById(id);
   const panels = ()=>[...w.document.querySelectorAll('.price-panel')];
@@ -755,7 +756,7 @@ test('도움말 검색·목차·키보드 닫기와 포커스 복원은 화면 �
   h.$('help-search').value='슬리피지';h.$('help-search').dispatchEvent(new h.w.Event('input',{bubbles:true}));assert.ok(h.$('help-topics').querySelector('[data-topic="bt-costs"]'));
   h.$('help-topics').querySelector('[data-topic="bt-costs"]').click();assert.match(h.$('help-article').textContent,/150원/);assert.match(h.$('help-article').textContent,/10,010원/);
   h.$('help-search').value='없는검색어qwerty';h.$('help-search').dispatchEvent(new h.w.Event('input',{bubbles:true}));assert.match(h.$('help-article').textContent,/일치하는 설명이 없습니다/);
-  h.$('help-reset').click();assert.equal(h.$('help-topics').querySelectorAll('button').length,15);
+  h.$('help-reset').click();assert.equal(h.$('help-topics').querySelectorAll('button').length,16);
   h.$('help-close').focus();h.$('viewer-help').dispatchEvent(new h.w.KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true,cancelable:true}));assert.equal(h.w.document.activeElement,h.$('help-article'));
   h.$('viewer-help').dispatchEvent(new h.w.KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true}));assert.equal(h.w.document.activeElement,h.$('help-close'));
   h.$('viewer-help').dispatchEvent(new h.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));assert.equal(h.$('viewer-help').open,false);assert.equal(h.w.document.activeElement,h.$('open-help'));assert.equal(h.w.document.body.style.overflow,'');
@@ -772,13 +773,53 @@ test('기능별 도움말은 해당 문서로 바로 열리고 백테스트 입�
   h.$('open-help').click();assert.equal(h.$('help-article-title').textContent,'백테스트 처음 실행하기');assert.equal(h.errors.length,0);
 });
 
+test('투자자 포트폴리오 전체 결과 정렬·정확한 금액·페이지·기관 선택·프로필 저장',async t=>{
+  const h=await harness({fetchImpl:async(url)=>{const u=new URL(url);return {ok:true,json:async()=>u.pathname==='/api/securities'?{items:securities,as_of:dates.at(-1)}:u.pathname==='/api/investor-flow-status'?{markets:[{market:'KOSPI',first_date:'2026-01-02',last_date:'2026-10-12'}]}:u.pathname==='/api/investor-portfolio'?portfolioPayload():u.pathname==='/api/prices'?pricePayload('000001'):flowPayload('000001')};}});t.after(()=>h.dom.window.close());
+  h.$('tab-charts').dispatchEvent(new h.w.KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true}));await flush();assert.equal(h.$('view-investor-portfolio').hidden,false);assert.equal(h.$('ip-start').value,'2025-10-12');
+  h.$('ip-form').dispatchEvent(new h.w.Event('submit',{cancelable:true}));await flush();assert.equal(h.$('ip-body').children.length,100);assert.match(h.$('ip-totals').textContent,/205개/);assert.match(h.$('ip-body').firstChild.textContent,/000204/);
+  assert.match(h.$('ip-body').firstChild.textContent,/9,007,199,254,741,196/);h.$('ip-next').click();assert.equal(h.$('ip-page').textContent,'2 / 3페이지 · 100개씩 표시');
+  h.change(h.$('ip-sort'),'net_asc');assert.match(h.$('ip-body').firstChild.textContent,/000205/);assert.match(h.$('ip-body').firstChild.textContent,/-796/);assert.match(h.$('ip-page').textContent,/1 \/ 3/);
+  h.change(h.$('ip-filter'),'negative');assert.equal(h.$('ip-body').children.length,1);h.change(h.$('ip-unit'),'volume');assert.match(h.$('ip-body').textContent,/-795/);
+  assert.equal(h.requests.filter(r=>r.url.pathname==='/api/investor-portfolio').length,1);
+  h.change(h.$('ip-investor'),'custom');assert.equal(h.$('ip-results').hidden,true);assert.equal(h.$('ip-institutions').hidden,false);
+  h.$('ip-institutions').querySelectorAll('input').forEach(n=>n.checked=['1000','6000'].includes(n.value));h.$('ip-institutions').querySelector('input').dispatchEvent(new h.w.Event('change',{bubbles:true}));
+  h.$('ip-form').dispatchEvent(new h.w.Event('submit',{cancelable:true}));await flush();const url=h.requests.filter(r=>r.url.pathname==='/api/investor-portfolio').at(-1).url;assert.equal(url.searchParams.get('institutions'),'1000,6000');assert.equal(url.searchParams.get('investor'),'custom');
+  saveProfiles(h);const restored=await harness({storage:storedProfiles(h)});t.after(()=>restored.dom.window.close());assert.equal(restored.$('view-investor-portfolio').hidden,false);assert.equal(restored.$('ip-sort').value,'net_asc');assert.equal(restored.$('ip-investor').value,'custom');assert.equal(restored.$('ip-institutions').querySelectorAll('input:checked').length,2);assert.equal(h.errors.length,0);
+});
+
+test('포트폴리오 원형 그래프는 전체 금액을 분모로 양쪽 상위 N과 기타를 정확히 합산한다',async t=>{
+  const payload=portfolioPayload(),scale=9007199254740993n;
+  payload.items=[60,30,10,-40,-30,-20,-10,0,null].map((v,i)=>({...payload.items[i],net_value:v==null?null:String(BigInt(v)*scale),net_volume:String(-i)}));
+  const h=await harness({fetchImpl:async url=>{const u=new URL(url);return {ok:true,json:async()=>u.pathname==='/api/securities'?{items:securities,as_of:dates.at(-1)}:u.pathname==='/api/investor-flow-status'?{markets:[{market:'KOSPI',first_date:payload.start,last_date:payload.end}]}:payload};}});t.after(()=>h.dom.window.close());
+  h.$('tab-investor-portfolio').click();await flush();h.$('ip-form').dispatchEvent(new h.w.Event('submit',{cancelable:true}));await flush();h.change(h.$('ip-topN'),'2');
+  for(const side of ['buy','sell']){const host=h.$('ip-'+side+'-pie'),entries=[...host.querySelectorAll('li')];assert.equal(host.dataset.total,String(100n*scale));assert.equal(entries.length,3);assert.equal(entries.reduce((sum,li)=>sum+BigInt(li.dataset.amount),0n),100n*scale);assert.equal(entries.at(-1).dataset.other,'true');}
+  assert.match(h.$('ip-buy-pie').textContent,/60\.00%/);assert.match(h.$('ip-buy-pie').textContent,/기타 \(1종목\)/);assert.match(h.$('ip-sell-pie').textContent,/기타 \(2종목\)/);assert.equal(h.$('ip-sell-pie').querySelectorAll('li')[2].dataset.amount,String(30n*scale));
+  const before=h.$('ip-buy-pie').innerHTML;h.change(h.$('ip-unit'),'volume');h.change(h.$('ip-filter'),'negative');h.$('ip-search').value='없는종목';h.$('ip-search').dispatchEvent(new h.w.Event('input',{bubbles:true}));assert.equal(h.$('ip-buy-pie').innerHTML,before);
+  saveProfiles(h);const restored=await harness({storage:storedProfiles(h)});t.after(()=>restored.dom.window.close());assert.equal(restored.$('ip-topN').value,'2');
+  h.change(h.$('ip-topN'),'0');assert.match(h.$('ip-status').textContent,/1~100/);assert.equal(h.$('ip-buy-pie').innerHTML,before);h.change(h.$('ip-topN'),'100');assert.equal(h.$('ip-buy-pie').querySelectorAll('li').length,3);assert.equal(h.$('ip-buy-pie').querySelector('[data-other="true"]'),null);
+  payload.items=payload.items.filter(r=>r.net_value==null||BigInt(r.net_value)>=0n);h.$('ip-form').dispatchEvent(new h.w.Event('submit',{cancelable:true}));await flush();assert.equal(h.$('ip-sell-pie').dataset.total,'0');assert.match(h.$('ip-sell-pie').textContent,/순매도 금액이 없습니다/);assert.doesNotMatch(h.$('ip-sell-pie').innerHTML,/NaN|Infinity/);assert.equal(h.errors.length,0);
+});
+
+test('투자자 포트폴리오는 변경 전 늦은 응답을 버린다',async t=>{
+  let release;
+  const h=await harness({fetchImpl:async url=>{const u=new URL(url);if(u.pathname==='/api/investor-portfolio')return new Promise(resolve=>{release=()=>resolve({ok:true,json:async()=>portfolioPayload()});});return {ok:true,json:async()=>u.pathname==='/api/securities'?{items:securities,as_of:dates.at(-1)}:{markets:[{market:'KOSPI',first_date:'2026-01-02',last_date:'2026-10-12'}]}};}});t.after(()=>h.dom.window.close());h.$('tab-investor-portfolio').click();await flush();h.$('ip-form').dispatchEvent(new h.w.Event('submit',{cancelable:true}));await flush();h.change(h.$('ip-investor'),'7050');release();await flush();assert.equal(h.$('ip-results').hidden,true);assert.equal(h.$('ip-submit').disabled,false);assert.match(h.$('ip-status').textContent,/조건이 바뀌었습니다/);assert.equal(h.errors.length,0);
+});
+
+test('live 투자자 포트폴리오: 전체 종목 합산·정렬·개별 수급과 일치', {skip:!process.env.VIEWER_LIVE_URL},async t=>{
+  const base=process.env.VIEWER_LIVE_URL;let result;
+  const h=await harness({fetchImpl:async(url,options)=>{const u=new URL(url),r=await fetch(base+u.pathname+u.search,options);if(u.pathname==='/api/investor-portfolio')result=await r.clone().json();return r;}});t.after(()=>h.dom.window.close());
+  h.$('tab-investor-portfolio').click();const until=async check=>{const end=Date.now()+30000;while(!check()){assert.ok(Date.now()<end,h.$('ip-status').textContent);await new Promise(r=>setTimeout(r,30));}};await until(()=>h.$('ip-end').value);h.change(h.$('ip-start'),'2026-01-01');h.$('ip-form').dispatchEvent(new h.w.Event('submit',{cancelable:true}));await until(()=>!h.$('ip-results').hidden);assert.ok(result.items.length>1000);
+  const samsung=result.items.find(r=>r.ticker==='005930'&&r.market==='KOSPI');const detail=await fetch(base+'/api/investor-flows?'+new URLSearchParams({ticker:'005930',market:'KOSPI',investor:'8000',start:result.start,end:result.end})).then(r=>r.json());assert.equal(samsung.net_value,detail.items.reduce((sum,r)=>sum+BigInt(r.net_value),0n).toString());
+  h.change(h.$('ip-sort'),'net_asc');const worst=result.items.reduce((a,b)=>BigInt(a.net_value)<BigInt(b.net_value)?a:b);assert.match(h.$('ip-body').firstChild.textContent,new RegExp(worst.ticker));assert.equal(h.errors.length,0);
+});
+
 test('live local server: ten stocks, static assets and actual stored prices/flows', {skip:!process.env.VIEWER_LIVE_URL}, async t=>{
   const base=process.env.VIEWER_LIVE_URL;
   const h=await harness({fetchImpl:(url,options)=>fetch(base+new URL(url).pathname+new URL(url).search,options)});
   t.after(()=>h.dom.window.close());
   async function until(check){const deadline=Date.now()+45000;while(!check()){assert.ok(Date.now()<deadline,'live response timeout: '+h.panels().map(p=>h.role(p,'status').textContent+' / '+h.role(p,'flow-state').textContent).join('; '));await new Promise(r=>setTimeout(r,25));}}
   await until(()=>!h.role(h.panels()[0],'search').disabled);
-  for(const file of ['viewer-help.js','viewer-help.css','backtest.js','backtest.css','price-viewer.css','price-panel.js','viewer-profiles.js','etf-search.js','price-viewer.js','etf-analysis.js','investor-flows.js','indicators.js']){
+  for(const file of ['viewer-help.js','viewer-help.css','backtest.js','backtest.css','price-viewer.css','price-panel.js','viewer-profiles.js','etf-search.js','price-viewer.js','etf-analysis.js','investor-flows.js','investor-portfolio.js','indicators.js']){
     const response=await fetch(base+'/'+file);assert.equal(response.status,200);assert.ok((await response.text()).length>100);
   }
   const tickers=['005930','000660','128940','005380','035420','005490','000270','051910','068270','005490'];

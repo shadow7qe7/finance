@@ -5,23 +5,25 @@
   MarketIndicators.buildExtraControls($('global-extra-indicators'), true);
   const panels = new Map(), limit = 10;
   let nextId = 0, catalog = null, catalogError = '';
-  let etfSearch = null, backtest = null, activeTab = 'charts';
+  let etfSearch = null, backtest = null, portfolio = null, activeTab = 'charts';
   function activateTab(name) {
     activeTab=name;
-    for(const tab of ['charts','etf-search','backtest']) {
+    for(const tab of ['charts','etf-search','backtest','investor-portfolio']) {
       const on=tab===name;$('view-'+tab).hidden=!on;
       $('tab-'+tab).setAttribute('aria-selected',String(on));$('tab-'+tab).tabIndex=on?0:-1;
     }
     if(name==='charts')for(const panel of panels.values())panel.redraw();
     else if(name==='etf-search')etfSearch?.activate();
-    else backtest?.activate();
+    else if(name==='backtest')backtest?.activate();
+    else portfolio?.activate();
   }
   $('tab-charts').addEventListener('click',()=>activateTab('charts'));
   $('tab-etf-search').addEventListener('click',()=>activateTab('etf-search'));
   $('tab-backtest').addEventListener('click',()=>activateTab('backtest'));
-  for(const id of ['tab-charts','tab-etf-search','tab-backtest'])$(id).addEventListener('keydown',event=>{
+  $('tab-investor-portfolio').addEventListener('click',()=>activateTab('investor-portfolio'));
+  for(const id of ['tab-charts','tab-etf-search','tab-backtest','tab-investor-portfolio'])$(id).addEventListener('keydown',event=>{
     if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
-    event.preventDefault();const tabs=['tab-charts','tab-etf-search','tab-backtest'];const target=event.key==='Home'?tabs[0]:event.key==='End'?tabs.at(-1):tabs[(tabs.indexOf(id)+(event.key==='ArrowRight'?1:2))%3];
+    event.preventDefault();const tabs=['tab-charts','tab-etf-search','tab-backtest','tab-investor-portfolio'];const target=event.key==='Home'?tabs[0]:event.key==='End'?tabs.at(-1):tabs[(tabs.indexOf(id)+(event.key==='ArrowRight'?1:tabs.length-1))%tabs.length];
     $(target).click();$(target).focus();
   });
   const waiting = [];
@@ -240,16 +242,25 @@
     let panel=[...panels.values()].find(p=>!p.getState().security);if(!panel&&panels.size>=limit)throw Error('차트가 10개입니다. 하나를 닫은 뒤 확인하세요.');
     panel=panel||addPanel(false);panel.openSecurity(security);const indicators={};if(strategy.kind==='rsi')Object.assign(indicators,{rsiEnabled:true,rsiPeriod:strategy.rsi_period});else if(strategy.kind!=='hold'){const weekly=strategy.timeframe==='weekly';indicators[weekly?'weeklyMaEnabled':'maEnabled']=true;indicators[weekly?'weeklyMaMethod':'maMethod']=strategy.method;indicators[weekly?'weeklyMaPeriods':'maPeriods']=strategy.kind==='ma_cross'?[strategy.fast,strategy.slow]:[strategy.period];}panel.applySettings({indicators});activateTab('charts');
   }});
+  portfolio=window.createInvestorPortfolio(requestJSON,identity=>{
+    const security=catalog?.items.find(s=>s.ticker===identity.ticker&&s.market===identity.market);
+    if(!security)throw Error('? ??? ?? ??? ????. ??? ??? ? ???? ?????.');
+    let panel=[...panels.values()].find(p=>{const s=p.getState().security;return s?.ticker===identity.ticker&&s.market===identity.market;});
+    panel=panel||[...panels.values()].find(p=>!p.getState().security);
+    if(!panel&&panels.size>=limit)throw Error('??? 10????. ??? ?? ? ?????.');
+    panel=panel||addPanel(false);panel.openSecurity(security);activateTab('charts');preferences.save();
+  });
   addPanel(false);
   const preferences=window.createViewerProfiles({
     capture() {
-      return {layout:$('layout').value,activeTab,backtest:backtest.getState(),etfQuery:$('etf-search-query').value,
+      return {layout:$('layout').value,activeTab,portfolio:portfolio.getState(),backtest:backtest.getState(),etfQuery:$('etf-search-query').value,
         etfSort:$('etf-search-sort').value,etfWeightTerm:etfSearch?.getWeightTerm()??$('etf-search-weight-term').value,
         panels:[...$('panels').children].map(root=>panels.get(root.id).getState())};
     },
     restore(state) {
       clearDrag();
       backtest.restore(state.backtest);
+      portfolio.restore(state.portfolio);
       etfSearch?.reset();$('etf-search-query').value=state.etfQuery;
       $('etf-search-sort').value=state.etfSort;
       $('etf-search-weight-term').replaceChildren(new Option('일치한 포함 종목 합산',''));

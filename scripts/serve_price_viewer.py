@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT))
 from kr_market_data.lifecycle import annotate
 from kr_market_data.storage import with_quality_flags
 from kr_market_data.investor_flows import query_flows, flow_status
+from kr_market_data.investor_portfolio import query_portfolio
 from kr_market_data.etf_holdings import query_holdings, query_holdings_history
 from kr_market_data.etf_search import search_etfs
 from kr_market_data.backtest.jobs import Jobs
@@ -121,7 +122,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if parsed.path in ('/', '/price-viewer.html'):
                 self.send_payload(200, (ROOT / 'web/price-viewer.html').read_bytes(), 'text/html; charset=utf-8')
-            elif parsed.path in ('/viewer-help.js', '/viewer-help.css', '/backtest.js', '/backtest.css', '/investor-flows.js', '/etf-analysis.js', '/indicators.js', '/price-panel.js', '/viewer-profiles.js', '/etf-search.js', '/price-viewer.js', '/price-viewer.css'):
+            elif parsed.path in ('/investor-portfolio.js', '/viewer-help.js', '/viewer-help.css', '/backtest.js', '/backtest.css', '/investor-flows.js', '/etf-analysis.js', '/indicators.js', '/price-panel.js', '/viewer-profiles.js', '/etf-search.js', '/price-viewer.js', '/price-viewer.css'):
                 content_type = 'text/css' if parsed.path.endswith('.css') else 'text/javascript'
                 self.send_payload(200, (ROOT / 'web' / parsed.path[1:]).read_bytes(), content_type + '; charset=utf-8')
             elif parsed.path == '/api/securities':
@@ -140,6 +141,11 @@ class Handler(BaseHTTPRequestHandler):
                     sessions=int(query['sessions'][0]) if 'sessions' in query else None))
             elif parsed.path == '/api/investor-flow-status':
                 self.send_json(200, flow_status(DATA))
+            elif parsed.path == '/api/investor-portfolio':
+                query = parse_qs(parsed.query)
+                self.send_json(200, query_portfolio(DATA, query.get('start',[''])[0], query.get('end',[''])[0],
+                    investor=query.get('investor',['8000'])[0], institutions=query.get('institutions',[''])[0].split(','),
+                    markets=query.get('markets',['KOSPI,KOSDAQ'])[0].split(',')))
             elif parsed.path == '/api/etf-holdings':
                 query = parse_qs(parsed.query)
                 if query.get('mode', [''])[0] == 'history' or 'component' in query:
