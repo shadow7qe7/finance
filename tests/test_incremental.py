@@ -192,6 +192,55 @@ class IncrementalTests(unittest.TestCase):
         self.assertEqual(self.provider.calls[0][2], '000001')
         self.assertEqual(self.provider.calls[0][0], '20240102')
 
+    def test_verified_initial_listing_bounds_both_bases_and_resume(self):
+        from unittest.mock import Mock
+        self.provider.listing_dates = Mock(side_effect=lambda market: {'005930':'2024-01-08'} if market=='KOSPI' else {})
+        r=self.collect('2024-01-10')
+        self.assertEqual(r['failed'],0)
+        self.assertEqual([c[0] for c in self.provider.calls if c[2]=='005930'],['20240108','20240108'])
+        prior=self.store.previous('005930','KOSPI','adjusted')
+        self.assertEqual(prior['request_start'],'2024-01-02')
+        self.assertFalse(json.loads(prior['quality_json'])['reference_unavailable'])
+        self.provider.calls.clear();self.provider.listing_dates.reset_mock()
+        self.collect('2024-01-11')
+        self.provider.listing_dates.assert_not_called()
+        self.assertEqual([c[0] for c in self.provider.calls if c[2:] == ('005930','adjusted')],['20240108'])
+        self.provider.calls.clear();self.collect('2024-01-12',force=True)
+        self.assertEqual([c[0] for c in self.provider.calls if c[2]=='005930'],['20240102','20240102'])
+
+    def test_listing_hints_fail_closed_and_existing_history_is_never_clipped(self):
+        self.provider.listing_dates=lambda market: {'005930':'2099-01-01','035900':'2024-01-06','069500':'invalid'}
+        self.collect('2024-01-10')
+        self.assertTrue(all(c[0]=='20240102' for c in self.provider.calls))
+        self.provider.calls.clear()
+        self.provider.listing_dates=lambda market: {'005930':'2024-01-09'}
+        self.config.update(full_refresh_interval_days=1,max_periodic_refresh_per_run=10)
+        self.collect('2024-01-11')
+        self.assertTrue(all(c[0]=='20240102' for c in self.provider.calls))
+
+    def test_listing_metadata_failure_falls_back_and_earlier_snapshot_blocks_hint(self):
+        def failed(market):raise RuntimeError('not available')
+        self.provider.listing_dates=failed
+        self.collect('2024-01-10')
+        self.assertTrue(all(c[0]=='20240102' for c in self.provider.calls))
+        self.store.snapshot('2024-01-03',[dict(ticker='000001',market='KOSDAQ',name='older'),
+            dict(ticker='005930',market='KOSPI',name='stock'),dict(ticker='069500',market='ETF',name='fund')])
+        self.provider.tickers=lambda d,m:[{'KOSPI':'000001','KOSDAQ':'035900','ETF':'069500'}[m]]
+        self.provider.listing_dates=lambda market:{'000001':'2024-01-08'}
+        self.provider.calls.clear();self.collect('2024-01-11')
+        self.assertTrue(all(c[0]=='20240102' for c in self.provider.calls if c[2]=='000001'))
+
+    def test_missing_listing_day_remains_flagged_after_incremental(self):
+        self.provider.listing_dates=lambda market:{'005930':'2024-01-08'} if market=='KOSPI' else {}
+        original=self.provider.bars
+        def missing(s,e,t,m,b):
+            f=original(s,e,t,m,b)
+            return f.drop(pd.Timestamp('2024-01-08'),errors='ignore') if t=='005930' else f
+        self.provider.bars=missing
+        self.collect('2024-01-10');self.collect('2024-01-11')
+        q=json.loads(self.store.previous('005930','KOSPI','raw')['quality_json'])
+        self.assertIn('2024-01-08',q['missing_sessions'])
+
     def test_known_anomaly_survives_new_file_hash_without_rechecking(self):
         self.seed_anomaly()
         self.assertEqual(self.auto()['issues'].get('known'), 5)

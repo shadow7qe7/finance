@@ -1,5 +1,6 @@
 from contextlib import contextmanager, redirect_stdout, redirect_stderr
 import io
+import re
 from time import monotonic, sleep
 from unittest.mock import patch
 
@@ -21,6 +22,8 @@ class PykrxProvider:
         self.timeout = timeout
         self.attempts = attempts
         self.last_request = 0.0
+        self._listing_dates = {}
+        self._delisted_codes = None
 
     @contextmanager
     def bounded_requests(self):
@@ -65,6 +68,42 @@ class PykrxProvider:
     def name(self, ticker, market):
         fn = self.stock.get_etf_ticker_name if market == "ETF" else self.stock.get_market_ticker_name
         return self.call(fn, ticker)
+
+    def listing_dates(self, market):
+        """Optional KRX listing hints; failures must never stop price collection."""
+        if market in self._listing_dates:
+            return self._listing_dates[market]
+        if market == 'ETF':
+            from pykrx.website.krx.etx.core import ETF_전종목기본종목
+            frame = self.call(ETF_전종목기본종목().fetch)
+            excluded = set()
+        else:
+            from pykrx.website.krx.market.core import 전종목기본정보, 상폐종목검색
+            frame = self.call(전종목기본정보().fetch, {'KOSPI':'STK','KOSDAQ':'KSQ'}[market])
+            # A current listing date can hide earlier listing segments, including KONEX.
+            if self._delisted_codes is None:
+                past = self.call(상폐종목검색().fetch, 'ALL')
+                if 'short_code' not in past:
+                    raise DataUnavailable('상장폐지 이력 형식을 확인할 수 없습니다.')
+                self._delisted_codes = set(past['short_code'].astype(str))
+            excluded = self._delisted_codes
+        if not {'ISU_SRT_CD','LIST_DD'}.issubset(frame.columns):
+            raise DataUnavailable('상장일 응답 형식을 확인할 수 없습니다.')
+        duplicated = set(frame.loc[frame.ISU_SRT_CD.duplicated(keep=False),'ISU_SRT_CD'].astype(str))
+        dates = {}
+        for ticker, value in frame[['ISU_SRT_CD','LIST_DD']].itertuples(index=False, name=None):
+            ticker = str(ticker)
+            if not re.fullmatch('[0-9A-Z]{6}', ticker) or ticker in excluded or ticker in duplicated:
+                continue
+            value = str(value).replace('/','').replace('-','')
+            if not re.fullmatch(r'\d{8}', value):
+                continue
+            try:
+                dates[ticker] = pd.to_datetime(value, format='%Y%m%d', errors='raise').strftime('%Y-%m-%d')
+            except ValueError:
+                continue
+        self._listing_dates[market] = dates
+        return dates
 
     def investor_flows(self, day, market, investor):
         # Equal endpoints are essential: a range would return period totals.

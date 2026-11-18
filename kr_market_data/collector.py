@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 import json
 import re
+from time import monotonic
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -61,9 +62,11 @@ class Collector:
         self.store.snapshot(end, records)
         return records
 
-    def quality(self, frame, ticker, market, basis, start, end, calendar):
+    def quality(self, frame, ticker, market, basis, start, end, calendar, known_start=None):
         reference_unavailable = False
         first = frame.date.min()
+        if known_start:
+            first = min(first, pd.Timestamp(known_start))
         if basis == "adjusted":
             reference = self.store.previous(ticker, market, "raw")
             if (reference and reference["request_start"] <= start and reference["request_end"] == end
@@ -127,13 +130,48 @@ class Collector:
     def adjusted_compatible(self, old, new, ticker, fetch_start, prior_end, calendar):
         return self.adjusted_overlap_check(old, new, ticker, fetch_start, prior_end, calendar)['compatible']
 
+    def initial_listing_starts(self, records, start, end, calendar, force, series_keys):
+        """Only shorten never-stored securities with usable official listing metadata."""
+        if force or not callable(getattr(self.provider, 'listing_dates', None)):
+            return {}
+        existing = {r[0] for r in self.store.db.execute('SELECT DISTINCT ticker FROM series')}
+        seen = {r[0]:r[1] for r in self.store.db.execute('SELECT ticker,MIN(as_of) FROM snapshots GROUP BY ticker')}
+        candidates = [r for r in records if r['ticker'] not in existing and r['ticker'] not in LISTINGS
+                      and (series_keys is None or any(k[:2] == (r['ticker'],r['market']) for k in series_keys))]
+        output = {}
+        for market in sorted({r['market'] for r in candidates}):
+            print(f'신규 {market} 종목 상장일 확인 중…', flush=True)
+            try:
+                dates = self.provider.listing_dates(market)
+                if not isinstance(dates, dict):
+                    raise ValueError('Invalid listing metadata')
+            except Exception as exc:
+                print(f'{market} 상장일 확인 불가 ({type(exc).__name__}); 기존 전체 조회 유지', flush=True)
+                continue
+            for record in candidates:
+                if record['market'] != market:
+                    continue
+                ticker = record['ticker']
+                date = dates.get(ticker)
+                if not isinstance(date, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', date):
+                    continue
+                try:
+                    valid = start < date <= end and date <= seen.get(ticker,end) and pd.Timestamp(date) in calendar
+                except ValueError:
+                    valid = False
+                if valid:
+                    output[(ticker,market)] = date
+        return output
+
     def collect(self, end=None, limit=None, force=False, series_keys=None):
         from .issues import sync_issues
+        print('거래일·종목 목록 확인 중…', flush=True)
         end = self.resolve_end(end)
         start = self.config["start_date"]
         if pd.Timestamp(start) > pd.Timestamp(end):
             raise ValueError("Start must be before end")
         records = self.universe(end)
+        print(f'거래일 달력 조회 중: {start} ~ {end}', flush=True)
         calendar = self.provider.calendar(compact(start), compact(end))
         summary = {"as_of": end, "universe_count": len(records), "success": 0, "needs_review": 0,
                    "skipped": 0, "failed": 0, "review_deferred": 0, "new_issue_dates": 0,
@@ -150,6 +188,8 @@ class Collector:
             return (1, oldest)
         # Keep --limit's first-N smoke-run semantics; prioritize missing histories inside selection.
         records = sorted(records[:limit], key=priority)
+        listing_starts = self.initial_listing_starts(records, start, end, calendar, force, series_keys)
+        print(f'수집 시작: {len(records)}종목 · 신규 상장일 범위 적용 {len(listing_starts)}종목', flush=True)
         periodic_used = 0
         for index, record in enumerate(records, 1):
             ticker, market = record["ticker"], record["market"]
@@ -181,6 +221,9 @@ class Collector:
                         summary["review_deferred"] += 1
                     continue
                 fetch_start = start
+                listing_start = listing_starts.get((ticker,market))
+                if listing_start:
+                    fetch_start = listing_start
                 mode = "full"
                 old = with_quality_flags(pd.read_parquet(self.store.root / prior["path"])) if exists else None
                 if not force and reusable and prior["request_end"] < end and not maintenance:
@@ -190,6 +233,9 @@ class Collector:
                         fetch_start = self.adjusted_fetch_start(old, ticker, fetch_start, prior['request_end'], calendar)
                     mode = "incremental"
                 self.store.attempt(ticker, market, basis, fetch_start, end, "running", mode)
+                reason = f' · 상장일 {listing_start}' if listing_start else ' · 정기 전체 검증' if maintenance else ''
+                print(f'[{index}/{len(records)}] {market} {ticker} {basis}: {mode} 요청 {fetch_start} ~ {end}{reason}', flush=True)
+                started = monotonic()
                 try:
                     frame = normalize_bars(self.provider.bars(compact(fetch_start), compact(end), ticker, market, basis),
                                            ticker, market, basis, fetch_start, end)
@@ -219,7 +265,13 @@ class Collector:
                         if not required.isin(frame.date).all():
                             raise ValidationError("Full refresh truncated existing history; previous version retained")
                     frame = annotate(frame, ticker, market)
-                    quality = self.quality(frame, ticker, market, basis, start, end, calendar)
+                    quality_start = listing_start or q.get('initial_listing_bound', {}).get('date')
+                    quality = self.quality(frame, ticker, market, basis, start, end, calendar, known_start=quality_start)
+                    if listing_start:
+                        quality['initial_listing_bound'] = {'date':listing_start, 'source':'KRX basic listing metadata',
+                            'policy':'new security only; exclude known prior listings; force/periodic audit uses full configured range'}
+                    elif q.get('initial_listing_bound'):
+                        quality['initial_listing_bound'] = q['initial_listing_bound']
                     quality.update({"last_full_refresh_end": end if mode == "full" else last_full,
                                     "update_mode": mode,
                                     "adjusted_validation": ("overlap_only" if mode == "incremental" else "full_history") if basis == "adjusted" else "not_applicable"})
@@ -237,7 +289,7 @@ class Collector:
                         summary["periodic_refresh"] += 1
                     issues = sync_issues(self.store, self.store.previous(ticker, market, basis), frame=frame)
                     summary["new_issue_dates"] += issues["new"]
-                    print(f"[{index}/{len(records)}] {market} {ticker} {basis}: {mode}, {status}; new issues={issues['new']}, known={issues['known']}", flush=True)
+                    print(f"[{index}/{len(records)}] {market} {ticker} {basis}: {mode}, {status}; new issues={issues['new']}, known={issues['known']}; {monotonic()-started:.1f}초", flush=True)
                 except Exception as exc:
                     detail = str(exc) if isinstance(exc, (ValidationError, DataUnavailable)) else type(exc).__name__
                     self.store.attempt(ticker, market, basis, fetch_start, end, "failed", detail)
