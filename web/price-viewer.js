@@ -28,6 +28,23 @@
   });
   const waiting = [];
   let activeRequests = 0;
+  const historyPlan = 'application/vnd.orca.history-plan+json';
+  function runHistory(plan, signal) {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) { reject(new DOMException('Aborted', 'AbortError')); return; }
+      const worker = new Worker('/history-worker.js');
+      function finish(callback, value) {
+        signal?.removeEventListener('abort', abort);
+        worker.terminate();
+        callback(value);
+      }
+      const abort = () => finish(reject, new DOMException('Aborted', 'AbortError'));
+      signal?.addEventListener('abort', abort, {once: true});
+      worker.onerror = () => finish(reject, Error('분석 도구를 불러오지 못했습니다. 페이지를 새로고침하세요.'));
+      worker.onmessage = ({data}) => data.error ? finish(reject, Error(data.error)) : finish(resolve, data.result);
+      worker.postMessage(plan);
+    });
+  }
   // A ten-panel update can need twenty responses. Bound disk reads and connections.
   function drainRequests() {
     while (activeRequests < 4 && waiting.length) {
@@ -37,16 +54,18 @@
       activeRequests++;
       (async () => {
         try {
-          const response = await fetch(job.url, {signal: job.signal});
+          const response = await fetch(job.url, {signal: job.signal, headers: {Accept: historyPlan + ', application/json'}});
           const result = await response.json();
           if (!response.ok) throw Error(result.error || '데이터 조회 실패');
-          job.resolve(result);
+          job.resolve(response.headers?.get?.('Content-Type')?.includes(historyPlan)
+            ? await runHistory(result, job.signal) : result);
         } catch (error) {job.reject(error);}
         finally {activeRequests--; drainRequests();}
       })();
     }
   }
-  function requestJSON(url, {signal} = {}) {
+  function requestJSON(url, options = {}) {
+    const signal = options && 'aborted' in options ? options : options?.signal;
     return new Promise((resolve, reject) => {
       const job = {url, signal, resolve, reject};
       job.cancel = () => {

@@ -1,5 +1,10 @@
 {
+  "scripts": {
+    "build:history": "node scripts/build-history.mjs"
+  },
   "dependencies": {
+    "esbuild": "0.28.2",
+    "fzstd": "0.1.1",
     "hyparquet": "1.33.1"
   }
 }

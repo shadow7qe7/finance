@@ -1,11 +1,67 @@
 # 국내 주식·ETF 일봉 수집기
 
+### 가격 차트를 Cloudflare Pages에 게시하기
+
+기존 `collect`로 가격을 수집한 다음 프로젝트 루트에서 실행합니다.
+
+```powershell
+# 새 환경에서 R2 게시 도구 설치 (최초 한 번)
+uv pip install --python .venv\Scripts\python.exe -e ".[r2]"
+
+# R2에 접속하지 않고 게시할 종목 수, Parquet 수, 바이트 확인
+.venv\Scripts\python.exe -m kr_market_data publish-prices --dry-run
+
+# 현재 가격 파일과 검색 목록 게시
+.venv\Scripts\python.exe -m kr_market_data publish-prices
+```
+
+기본 버킷은 `orca-market-data`입니다. 다른 버킷을 쓰면 `--bucket 이름`을 지정하고 Pages의 `MARKET_DATA` 바인딩도 같은 버킷으로 연결하세요.
+Cloudflare R2에서 이 버킷에만 **Object Read & Write** 권한을 준 S3 자격 증명을 만드세요.
+Windows에서는 아래 명령을 한 번 실행해 Account ID, Access Key ID, Secret Access Key를 입력하세요.
+
+```powershell
+.venv\Scripts\python.exe -m kr_market_data configure-r2
+```
+
+세 게시 명령은 `%LOCALAPPDATA%\kr-market-data\r2-credentials.dpapi`에 현재 Windows 계정으로 암호화한 키를 사용합니다.
+키 교체 시 같은 명령을 다시 실행하세요. 다른 PC나 Windows 계정에서는 별도로 등록합니다.
+`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` 세 환경변수가 모두 설정돼 있으면 해당 값을 우선 사용합니다.
+
+게시 명령은 로컬 가격 카탈로그가 가리키는 주식 원주가·수정주가와 ETF 제공 가격을 `prices/v1/` 아래에 저장합니다.
+모든 파일이 준비된 뒤 `prices/v1/index.json`을 교체합니다. 중단되면 같은 명령으로 재개하세요.
+게시가 끝나면 현재 목록에서 사용하는 가격 파일과 목록 파일을 보관하고, `prices/v1/` 아래의 이전 게시 파일을 자동 삭제합니다.
+결과의 `deleted`와 `deleted_bytes`로 삭제한 파일 수와 용량을 확인할 수 있습니다. 업로드 중에는 두 버전이 잠시 공존합니다.
+업로드나 정리가 중단되면 같은 작업 공간에서 게시 명령을 다시 실행하세요. 로컬 수집 이력과 직접 올린 `005930/` 파일은 정리 대상에서 제외합니다.
+동시에 게시하는 모든 PC에 이 버전을 사용하세요. 다른 PC가 게시 도중 영구적으로 중단된 경우, 해당 프로세스가 종료되었음을 확인한 뒤 버킷의 `prices/v1/publisher.json` 잠금을 지우면 다른 작업 공간에서 이어갈 수 있습니다.
+Pages API 변경을 처음 한 번 배포한 후에는 데이터 갱신 때 게시 명령만 실행하면 됩니다.
+사이트의 `/api/securities`에서 목록 기준일과 종목을 확인할 수 있습니다.
+
+### 투자자 매매·ETF 구성종목 이력 게시
+
+각 수집이 끝나면 같은 버킷에 다음 명령으로 일별 Parquet과 조회용 날짜 목록을 게시합니다.
+
+```powershell
+.venv\Scripts\python.exe -m kr_market_data publish-investor-flows
+.venv\Scripts\python.exe -m kr_market_data publish-etf-holdings
+```
+
+두 명령 모두 `--bucket`과 `--dry-run`을 지원합니다. 날짜별 목록은 각각 `investor-flows/v1/index.json`, `etf-holdings/v1/index.json`에서 찾을 수 있습니다.
+새 거래일을 추가하면 앞선 거래일도 보관합니다. 같은 날짜를 재수집하면 모든 업로드를 완료한 후 목록을 바꾸고 참조가 끝난 파일을 정리합니다.
+여러 ETF가 공유하는 파일은 마지막 ETF의 참조가 끝날 때 정리합니다. 기존 거래일이나 해당 날짜의 시장·ETF가 로컬 목록에서 빠졌다면 게시를 중단합니다.
+게시가 끝나면 Pages의 주식 차트에서 투자자별 매매현황을, ETF 차트에서 구성종목과 기간별 변화를 볼 수 있습니다.
+**ETF 구성종목 검색** 탭은 ETF마다 가장 최근에 저장한 구성으로 검색합니다. **투자자 포트폴리오** 탭은 지정한 시장과 기간의 매매를 합산합니다.
+가격·수급·구성종목은 각각 해당 게시 명령을 실행한 시점에 갱신됩니다. 수급 차트는 최근 20거래일을 종목 범위별 압축 파일 하나로 조회합니다.
+
+웹 화면은 Pages API를 통해 공개용 데이터 파일을 읽고 기간 합산과 검색을 브라우저의 Web Worker에서 수행합니다. 긴 기간을 처음 조회하면 양쪽 시장의 일별 파일을 내려받는 데 시간이 걸릴 수 있습니다.
+API를 직접 호출하면 작은 조회에는 JSON 결과를, 대량 조회에는 HTTP 202와 `route`, `search`, `worker`를 돌려줍니다. 같은 사이트에서 `new Worker(worker)`로 작업자를 열고 `{route, search}`를 보내면 `message` 이벤트로 `{result}` 또는 `{error}`를 받습니다.
+작업자 소스를 수정한 후에는 `npm ci`와 `npm run build:history`를 실행하고 생성된 `web/history-worker.js`도 함께 배포합니다.
+
 ETF 구성종목도 `2026-01-01`부터 최신 거래일까지 일별로 수집하고 차트 아래에서 날짜 조회·기간 비교할 수 있습니다.
 수집 명령: `.venv\Scripts\python.exe -m kr_market_data collect-etf-holdings` · [사용법](docs/etf-holdings.md)
 ETF 구성 이력은 날짜별 Parquet, 수집 이력·최신 검색 자료는 `data/etf_holdings_catalog.sqlite`에 저장합니다.
 기존 SQLite 자료는 수집을 중단한 뒤 `migrate-etf-holdings` 명령으로 검증·이전할 수 있으며 원본을 보관합니다.
 
-현재 단계는 데이터 수집 기반입니다. 웹사이트·전략 엔진·배당 재투자 계산기는 아직 구현하지 않았습니다.
+백테스트와 자동 탐색은 로컬 Python 서버에서 실행할 수 있습니다.
 
 ## 확정한 요구사항
 

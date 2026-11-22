@@ -9,6 +9,9 @@ description = "Korean stock and ETF daily data collection for close-based backte
 requires-python = ">=3.11"
 dependencies = ["pykrx==1.2.9", "pandas>=2.2,<3", "pyarrow>=18,<24", "duckdb>=1.2,<2", "tzdata", "optuna==4.5.0"]
 
+[project.optional-dependencies]
+r2 = ["boto3>=1.36,<2"]
+
 [project.scripts]
 kr-data = "kr_market_data.cli:main"
 

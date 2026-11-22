@@ -107,6 +107,13 @@ def main():
     collect.add_argument("--force", action="store_true", help="Refetch entire histories, including successful jobs")
     collect.add_argument("--no-auto-review", action="store_true", help="Only update prices; leave new issue checks queued")
     commands.add_parser("status")
+    commands.add_parser("configure-r2", help="현재 Windows 사용자용 R2 게시 키를 암호화하여 저장")
+    publish_commands = {"publish-prices": "주식·ETF 가격", "publish-investor-flows": "투자자 일별 매매",
+                        "publish-etf-holdings": "ETF 일별 구성종목"}
+    for name, label in publish_commands.items():
+        command = commands.add_parser(name, help=f"{label} 이력을 R2에 게시하고 교체된 버전 정리")
+        command.add_argument("--bucket", default="orca-market-data", help="게시할 R2 버킷")
+        command.add_argument("--dry-run", action="store_true", help="R2에 접속하지 않고 로컬 게시 대상과 용량 확인")
     flows = commands.add_parser("collect-investor-flows", help="Collect daily stock flows for all detailed investors")
     flows.add_argument("--start", default="2026-01-01")
     flows.add_argument("--end")
@@ -140,8 +147,29 @@ def main():
     probe.add_argument("--check", required=True)
     probe.add_argument("--end", required=True)
     args = parser.parse_args()
+    if args.command == 'configure-r2':
+        from .r2_credentials import configure
+        try:
+            print(f'R2 게시 인증정보 저장 완료: {configure()}')
+            return 0
+        except (ValueError, OSError, EOFError, KeyboardInterrupt) as exc:
+            print(str(exc) or 'R2 인증정보 저장을 취소했습니다.', file=sys.stderr)
+            return 2
     config_path = Path(args.config).resolve()
     config = json.loads(config_path.read_text(encoding="utf-8"))
+    if args.command in publish_commands:
+        from .publish_prices import publish
+        try:
+            result = publish(config_path.parent / config['data_dir'], args.bucket, dry_run=args.dry_run,
+                             dataset=args.command.removeprefix('publish-'))
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+        except Exception as exc:
+            detail = str(exc) if isinstance(exc, (ValueError, OSError)) else type(exc).__name__
+            if hasattr(exc, 'response'):
+                detail = exc.response.get('Error', {}).get('Code', detail)
+            print(f'R2 {publish_commands[args.command]} 게시 중단: {detail}', file=sys.stderr)
+            return 2
     if args.command == 'backtest':
         from .backtest import execute
         try:
