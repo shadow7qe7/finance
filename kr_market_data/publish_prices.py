@@ -10,7 +10,7 @@ import sqlite3
 from uuid import uuid4
 
 from .lifecycle import LISTINGS
-from .price_catalog import securities_from_catalog
+from .price_catalog import analysis_metadata, securities_from_catalog
 from . import r2_credentials
 
 PREFIX = 'prices/v1/'
@@ -75,6 +75,8 @@ def build_publication(root):
             quality = json.loads(row['quality_json'])
             security[basis] = {'key': key, 'as_of': row['request_end'],
                                'missing_sessions': quality.get('missing_sessions', [])}
+            if basis in ('adjusted', 'etf_provider'):
+                security[basis]['analysis'] = analysis_metadata(row, quality)
             if ticker in LISTINGS:
                 security[basis]['current_listing_start'] = LISTINGS[ticker]['current_start']
     summary = {'securities': len(catalog['items']), 'files': len(assets),

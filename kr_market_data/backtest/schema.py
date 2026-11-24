@@ -37,17 +37,56 @@ def day(value):
     return value
 
 
-def strategy(value):
-    s = {**DEFAULT_STRATEGY, **obj(value, '전략')}
-    out = {k: choice(s[k], values, k) for k, values in [('kind', ['hold', 'price_ma', 'ma_cross', 'rsi']), ('method', ['sma', 'ema']), ('timeframe', ['daily', 'weekly'])]}
+def sell_condition(s):
+    if 'sell_kind' not in s:
+        return s
+    return {k: s.get('sell_' + k, s.get(k, 'cross')) for k in (*DEFAULT_STRATEGY, 'trigger')}
+
+
+def search_fields(s):
+    def fields(kind, side):
+        if kind == 'rsi':
+            limits = {'buy': ['lower'], 'sell': ['upper'], 'both': ['lower', 'upper']}
+            return ['rsi_period', *limits[side]]
+        return {'price_ma': ['period'], 'ma_cross': ['fast', 'slow']}.get(kind, [])
+
+    if 'sell_kind' not in s:
+        return fields(s['kind'], 'both')
+    return fields(s['kind'], 'buy') + ['sell_' + k for k in fields(s['sell_kind'], 'sell')]
+
+
+def condition(s, independent):
+    out = {k: choice(s[k], values, k) for k, values in [('kind', ['hold', 'price_ma', 'ma_cross', 'rsi','price_level']), ('method', ['sma', 'ema']), ('timeframe', ['daily', 'weekly'])]}
+    out['trigger'] = 'level' if out['kind'] == 'price_level' else choice(s.get('trigger','cross'), ('cross','level'), '신호')
     for k, lo, hi in [('fast',1,2000), ('slow',2,2000), ('period',1,2000), ('rsi_period',2,100), ('lower',1,98), ('upper',2,99)]:
-        out[k] = number(s[k], lo, hi, k, True)
+        level_limit = (independent or out['trigger'] == 'level') and k in ('lower','upper')
+        out[k] = number(s[k], 0, 100, k) if level_limit else number(s[k], lo, hi, k, True)
     if out['kind'] == 'ma_cross' and out['fast'] >= out['slow']:
         raise ValueError('단기 이평 기간은 장기보다 작아야 합니다.')
-    if out['lower'] >= out['upper']:
+    if not independent and out['trigger'] != 'level' and out['lower'] >= out['upper']:
         raise ValueError('RSI 하단 기준은 상단보다 작아야 합니다.')
     if out['kind'] == 'rsi' and out['timeframe'] != 'daily':
         raise ValueError('RSI 전략은 일간 기준을 사용하세요.')
+    return out
+
+
+def strategy(value):
+    s = {**DEFAULT_STRATEGY, **obj(value, '전략')}
+    independent = 'sell_kind' in s
+    out = condition(s, independent)
+    if independent:
+        out.update({'sell_' + k: v for k, v in condition(sell_condition(s), True).items()})
+    out['account'] = choice(s.get('account','signal'), ('spot','signal','short'), '계좌 모의')
+    for key in ('buyRule','sellRule'):
+        rule = obj(s.get(key, {}), '주문 조건')
+        split = rule.get('split', False)
+        if type(split) is not bool:
+            raise ValueError('분할 주문 설정을 확인하세요.')
+        out[key] = dict(op=choice(rule.get('op','auto'), ('auto','ge','le'), '비교 방향'),
+                        value=number(rule.get('value',0), -1e12, 1e12, '조건값'), split=split,
+                        days=number(rule.get('days',3), 1, 2000, '연속 거래일', True),
+                        percent=number(rule.get('percent',20), 0.000001, 100, '분할 비율'),
+                        repeat=choice(rule.get('repeat','interval'), ('daily','interval'), '반복 방식'))
     return out
 
 
@@ -84,7 +123,12 @@ def request(value):
         opt = obj(value.get('optimization', {}), '탐색 설정')
         ranges = {**DEFAULT_RANGES, **obj(opt.get('ranges', {}), '탐색 범위')}
         normalized = {}
-        for k, bounds in ranges.items():
+        target_strategy = clean[0]['settings']['strategy']
+        fields = search_fields(target_strategy)
+        for field in fields:
+            ranges.setdefault(field, ranges[field.removeprefix('sell_')])
+        for field, bounds in ranges.items():
+            k = field.removeprefix('sell_')
             if k not in DEFAULT_RANGES or not isinstance(bounds, list) or len(bounds) != 2:
                 raise ValueError('지원하지 않는 탐색 범위입니다.')
             hi = 100 if k == 'rsi_period' else 98 if k == 'lower' else 99 if k == 'upper' else 2000
@@ -92,9 +136,12 @@ def request(value):
             a, b = [number(x, lo, hi, k, True) for x in bounds]
             if a > b:
                 raise ValueError('탐색 최솟값은 최댓값 이하여야 합니다.')
-            normalized[k] = [a, b]
-        if normalized['fast'][1] >= normalized['slow'][0] or normalized['lower'][1] >= normalized['upper'][0]:
-            raise ValueError('탐색 범위는 단기 < 장기, RSI 하단 < 상단으로 겹치지 않게 지정하세요.')
+            normalized[field] = [a, b]
+        for prefix in ('', 'sell_'):
+            if prefix+'fast' in fields and normalized[prefix+'fast'][1] >= normalized[prefix+'slow'][0]:
+                raise ValueError('단기·장기 이평 탐색 범위를 겹치지 않게 지정하세요.')
+        if 'upper' in fields and normalized['lower'][1] >= normalized['upper'][0]:
+            raise ValueError('RSI 하단·상단 탐색 범위를 겹치지 않게 지정하세요.')
         split = choice(opt.get('split', 'holdout'), ['holdout', 'full'], '기간 분리')
         cutoff = opt.get('cutoff') or None
         if cutoff and not base['start'] < day(cutoff) < base['end']:
@@ -105,6 +152,6 @@ def request(value):
             seed=number(opt.get('seed', 42), 0, 2147483647, '난수 시드', True),
             min_trades=number(opt.get('min_trades', 5), 0, 1000, '최소 청산 거래 수', True),
             max_mdd=number(opt.get('max_mdd', 100), 0, 100, '최대 낙폭 한도'))
-        if clean[0]['settings']['strategy']['kind'] == 'hold':
-            raise ValueError('단순 보유에는 탐색할 매개변수가 없습니다.')
+        if not fields:
+            raise ValueError('단순 보유·종가 기준값 전략에는 자동 탐색할 지표 기간이 없습니다.')
     return out

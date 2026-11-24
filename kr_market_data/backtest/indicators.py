@@ -1,6 +1,7 @@
 """Causal indicators matching the browser's SMA seeded EMA / Wilder RSI."""
 import numpy as np
 import pandas as pd
+from .schema import sell_condition
 
 
 def average(values, n, method='sma'):
@@ -60,20 +61,54 @@ def series(data, kind, period, method='sma', timeframe='daily'):
     return result
 
 
-def signals(data, s):
-    n = len(data.dates)
-    if s['kind'] == 'hold':
-        return np.zeros(n, dtype=int), np.ones(n, dtype=bool)
-    if s['kind'] == 'rsi':
-        a = series(data, 'rsi', s['rsi_period'])
-        ready = np.isfinite(a) & np.r_[False, np.isfinite(a[:-1])]
-        buy = (a > s['lower']) & np.r_[False, a[:-1] <= s['lower']]
-        sell = (a < s['upper']) & np.r_[False, a[:-1] >= s['upper']]
+def side_signal(data, condition, side, rule, lo):
+    kind = condition['kind']
+    buy = side == 'buy'
+    due = np.zeros(len(data.dates), dtype=bool)
+    if kind == 'hold':
+        due[lo] = buy
+        return due, np.ones(len(due), dtype=bool)
+
+    level = kind == 'price_level' or condition.get('trigger') == 'level'
+    limit = rule.get('value', 0) if level else 0
+    if kind == 'price_level':
+        values = data.close
+    elif kind == 'rsi':
+        values = series(data, 'rsi', condition['rsi_period'])
+        limit = condition['lower' if buy else 'upper']
     else:
-        b = series(data, 'ma', s['slow'] if s['kind'] == 'ma_cross' else s['period'], s['method'], s['timeframe'])
-        a = series(data, 'ma', s['fast'], s['method'], s['timeframe']) if s['kind'] == 'ma_cross' else data.close
-        diff = a-b
-        ready = np.isfinite(diff) & np.r_[False, np.isfinite(diff[:-1])]
-        buy = (diff > 0) & np.r_[False, diff[:-1] <= 0]
-        sell = (diff < 0) & np.r_[False, diff[:-1] >= 0]
-    return np.where(ready & buy, 1, np.where(ready & sell, -1, 0)), ready
+        def ma(key):
+            return series(data, 'ma', condition[key], condition['method'], condition['timeframe'])
+        cross = kind == 'ma_cross'
+        a = ma('fast') if cross else data.close
+        b = ma('slow' if cross else 'period')
+        values = (a / b - 1) * 100 if level else a - b
+
+    ready = np.isfinite(values)
+    if not level:
+        previous = np.r_[np.nan, values[:-1]]
+        ready &= np.isfinite(previous)
+        crossed = ((previous <= limit) & (values > limit) if buy
+                   else (previous >= limit) & (values < limit))
+        return ready & crossed, ready
+
+    low = (kind in ('rsi', 'price_level')) == buy if rule['op'] == 'auto' else rule['op'] == 'le'
+    rounding = np.finfo(float).eps*4*max(100, abs(limit)) if kind in ('ma_cross','price_ma') else 0
+    matches = ready & ((values <= limit+rounding) if low else (values >= limit-rounding))
+    count = 0
+    for i in range(lo, len(values)):
+        count = count + 1 if matches[i] else 0
+        if rule['split']:
+            due[i] = count >= rule['days'] and (rule['repeat'] == 'daily' or count % rule['days'] == 0)
+        else:
+            due[i] = count == 1
+    return due, ready
+
+
+def signals(data, s, lo=0):
+    buy, buy_ready = side_signal(data, s, 'buy', s.get('buyRule', {}), lo)
+    sell, sell_ready = side_signal(data, sell_condition(s), 'sell', s.get('sellRule', {}), lo)
+    # Both indicators need history at the start. Later gaps suppress only the affected signal.
+    ready = buy_ready | sell_ready
+    ready[lo] = buy_ready[lo] and sell_ready[lo]
+    return np.select([buy & sell, buy, sell], [2, 1, -1], 0), ready

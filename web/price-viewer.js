@@ -259,7 +259,7 @@
   backtest=window.createBacktest({getCatalog:()=>catalog,getOpened:()=>[...panels.values()].map(p=>p.getState()),openChart:(identity,strategy)=>{
     const security=catalog?.items.find(s=>s.ticker===identity.ticker&&s.market===identity.market);if(!security)throw Error('수집 종목 목록에서 찾을 수 없습니다.');
     let panel=[...panels.values()].find(p=>!p.getState().security);if(!panel&&panels.size>=limit)throw Error('차트가 10개입니다. 하나를 닫은 뒤 확인하세요.');
-    panel=panel||addPanel(false);panel.openSecurity(security);const indicators={};if(strategy.kind==='rsi')Object.assign(indicators,{rsiEnabled:true,rsiPeriod:strategy.rsi_period});else if(strategy.kind!=='hold'){const weekly=strategy.timeframe==='weekly';indicators[weekly?'weeklyMaEnabled':'maEnabled']=true;indicators[weekly?'weeklyMaMethod':'maMethod']=strategy.method;indicators[weekly?'weeklyMaPeriods':'maPeriods']=strategy.kind==='ma_cross'?[strategy.fast,strategy.slow]:[strategy.period];}panel.applySettings({indicators});activateTab('charts');
+    panel=panel||addPanel(false);panel.openSecurity(security);const indicators={};if(strategy.kind==='rsi')Object.assign(indicators,{rsiEnabled:true,rsiPeriod:strategy.rsi_period});else if(['ma_cross','price_ma'].includes(strategy.kind)){const weekly=strategy.timeframe==='weekly';indicators[weekly?'weeklyMaEnabled':'maEnabled']=true;indicators[weekly?'weeklyMaMethod':'maMethod']=strategy.method;indicators[weekly?'weeklyMaPeriods':'maPeriods']=strategy.kind==='ma_cross'?[strategy.fast,strategy.slow]:[strategy.period];}panel.applySettings({indicators});activateTab('charts');
   }});
   portfolio=window.createInvestorPortfolio(requestJSON,identity=>{
     const security=catalog?.items.find(s=>s.ticker===identity.ticker&&s.market===identity.market);

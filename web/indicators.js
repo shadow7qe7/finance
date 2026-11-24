@@ -168,7 +168,7 @@
     }
     return patch;
   }
-  const api = {defaults, extraSpecs, normalize, parsePeriods, parseRSIPeriod, calculate, buildExtraControls, readExtraControls};
+  const api = {defaults, extraSpecs, normalize, parsePeriods, parseRSIPeriod, average, calculate, buildExtraControls, readExtraControls};
   host.MarketIndicators = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(globalThis);

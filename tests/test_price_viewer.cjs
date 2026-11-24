@@ -19,13 +19,14 @@ const holdingsPayload = () => ({as_of:dates.at(-1),available_dates:dates.slice(-
 const portfolioPayload=()=>({start:'2026-01-02',end:'2026-10-12',label:'개인',coverage:[{market:'KOSPI',days:188,first:'2026-01-02',last:'2026-10-12',available_first:'2026-01-02',available_last:'2026-10-12',missing_known_dates:[]}],unresolved_attempts:[],items:Array.from({length:205},(_,i)=>({market:'KOSPI',ticker:String(i+1).padStart(6,'0'),name:'종목 '+i,summed_days:188,incomplete_days:0,buy_value:String(9007199254740993n+BigInt(i)),sell_value:i===204?'9007199254741993':'0',net_value:i===204?'-796':String(9007199254740993n+BigInt(i)),buy_volume:String(i+1),sell_volume:i===204?'1000':'0',net_volume:i===204?'-795':String(i+1)}))});
 const flush = async () => {await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));};
 
-async function harness({deferred=false,fetchImpl=null,storage=null,storageUnavailable=false}={}) {
+async function harness({deferred=false,fetchImpl=null,Worker=null,storage=null,storageUnavailable=false}={}) {
   const dom = new JSDOM(fs.readFileSync(path.join(root,'web/price-viewer.html'),'utf8'),{url:'http://127.0.0.1:8770',runScripts:'outside-only'});
   const w = dom.window, errors = [], requests = [], pending = [], observers = [], draws = [];
   if(storage!==null)w.localStorage.setItem('kr-market-viewer.profiles.v1',storage);
   if(storageUnavailable)Object.defineProperty(w,'localStorage',{get(){throw new Error('저장소 접근 불가');}});
   // Native fetch requires its own AbortSignal implementation for the optional live test.
   w.AbortController = globalThis.AbortController;
+  if(Worker) w.Worker=Worker;
   w.addEventListener('error', e=>errors.push(e.error));
   w.HTMLElement.prototype.scrollIntoView = function(){};
   w.HTMLElement.prototype.setPointerCapture = function(){};
@@ -40,7 +41,7 @@ async function harness({deferred=false,fetchImpl=null,storage=null,storageUnavai
     if (deferred && parsed.pathname!=='/api/securities') return new Promise(resolve=>pending.push({url:parsed,signal:options.signal,resolve:(value=payload)=>resolve({ok:true,json:async()=>value})}));
     return {ok:true,json:async()=>payload};
   };
-  for (const file of ['etf-analysis.js','investor-flows.js','investor-portfolio.js','indicators.js','price-panel.js','backtest.js','viewer-profiles.js','etf-search.js','price-viewer.js','viewer-help.js']) w.eval(fs.readFileSync(path.join(root,'web',file),'utf8'));
+  for (const file of ['etf-analysis.js','investor-flows.js','investor-portfolio.js','indicators.js','price-panel.js','backtest-conditions.js','backtest.js','viewer-profiles.js','etf-search.js','price-viewer.js','viewer-help.js']) w.eval(fs.readFileSync(path.join(root,'web',file),'utf8'));
   await flush();
   const $ = id=>w.document.getElementById(id);
   const panels = ()=>[...w.document.querySelectorAll('.price-panel')];
@@ -695,6 +696,30 @@ test('백테스트 종목별 전략·공통 적용·프로필·설정 코드와 
   assert.equal(h.errors.length,0);assert.equal(restored.errors.length,0);
 });
 
+test('매수·매도 지표와 분할 조건을 독립 편집하고 이전 코드와 프로필을 복원한다',async t=>{
+  const h=await harness();t.after(()=>h.dom.window.close());
+  h.$('tab-backtest').click();h.$('bt-search').value='000001';
+  h.$('bt-search').dispatchEvent(new h.w.Event('input',{bubbles:true}));h.$('bt-matches').querySelector('button').click();
+  h.$('bt-export').click();const old=JSON.parse(h.$('bt-code').value);
+  for(const s of [old.request.settings.strategy,old.request.targets[0].settings.strategy]){
+    for(const k of Object.keys(s)) if(k.startsWith('sell_')) delete s[k];
+    Object.assign(s,{kind:'price_ma',period:80,method:'ema'});
+  }
+  h.$('bt-code').value=JSON.stringify(old);h.$('bt-import').click();h.change(h.$('bt-edit'),'0');
+  assert.equal(h.$('bt-sell_period').value,'80');
+  h.change(h.$('bt-kind'),'rsi');h.change(h.$('bt-trigger'),'level');h.change(h.$('bt-lower'),'30');
+  h.$('bt-buy-split').click();h.change(h.$('bt-buy-days'),'3');
+  assert.equal(h.$('bt-sell_kind').value,'price_ma');assert.equal(h.$('bt-sell_trigger').value,'cross');
+  assert.equal(h.$('bt-sell-split').closest('.bt-controls').hidden,true);
+  h.change(h.$('bt-sell_timeframe'),'weekly');h.$('bt-export').click();
+  const expected=JSON.parse(h.$('bt-code').value).request.targets[0].settings.strategy;
+  assert.equal(expected.timeframe,'daily');assert.equal(expected.sell_timeframe,'weekly');
+  assert.ok(expected.buyRule.split);assert.equal(expected.sellRule.split,false);
+  saveProfiles(h);const restored=await harness({storage:storedProfiles(h)});t.after(()=>restored.dom.window.close());
+  restored.change(restored.$('bt-edit'),'0');restored.$('bt-export').click();
+  assert.deepEqual(JSON.parse(restored.$('bt-code').value).request.targets[0].settings.strategy,expected);
+});
+
 test('자동 탐색 추천값은 실제 종목 전략 기준이며 명시적으로만 적용되고 저장된다',async t=>{
   const h=await harness();t.after(()=>h.dom.window.close());h.$('tab-backtest').click();
   h.$('bt-search').value='000001';h.$('bt-search').dispatchEvent(new h.w.Event('input',{bubbles:true}));h.$('bt-matches').querySelector('button').click();
@@ -715,7 +740,10 @@ test('자동 탐색 추천값은 실제 종목 전략 기준이며 명시적으�
 test('자동 탐색 후보가 없어도 진단과 기존 설정·단순 보유 비교를 표시한다',async t=>{
   const metric={return_pct:12,mdd_pct:8,closed_trades:2};
   const result={mode:'optimize',note:'평가 결과로 재선정하지 않았습니다.',data:{ticker:'000001',market:'KOSPI'},split:{training:['2025-01-01','2025-08-01'],evaluation:['2025-08-04','2025-12-31']},trials:200,accepted:0,candidates:[],failures:{'최소 청산 거래 수 미달':200},diagnostics:{training_sessions:140,evaluation_sessions:60,unique_settings:150,simulated:200,zero_trade_trials:40,closed_trades_min:0,closed_trades_max:2},default_training:{metrics:metric},default_evaluation:{metrics:{...metric,return_pct:-3}},benchmarks:{training:{metrics:metric},evaluation:{metrics:metric}}};
-  const h=await harness({fetchImpl:async(url,options)=>{const u=new URL(url);if(u.pathname==='/api/securities')return {ok:true,json:async()=>({as_of:dates.at(-1),items:securities})};if(u.pathname==='/api/backtests'){result.request=JSON.parse(options.body);return {ok:true,json:async()=>({id:'diagnosis'})};}return {ok:true,json:async()=>({status:'completed',result})};}});t.after(()=>h.dom.window.close());
+  const h=await harness({Worker:class {
+    postMessage(spec){result.request=spec;queueMicrotask(()=>this.onmessage({data:{result}}));}
+    terminate(){}
+  }});t.after(()=>h.dom.window.close());
   h.$('tab-backtest').click();h.$('bt-search').value='000001';h.$('bt-search').dispatchEvent(new h.w.Event('input',{bubbles:true}));h.$('bt-matches').querySelector('button').click();h.$('bt-optimize').click();await flush();
   const text=h.$('bt-results').textContent;assert.match(text,/실제 청산 횟수 0~2회/);assert.match(text,/거래가 없었던 시도 40회/);assert.match(text,/입력한 종목 설정/);assert.match(text,/단순 보유/);assert.match(text,/-3%/);assert.equal(h.$('bt-min_trades').value,'5');
   [...h.$('bt-results').querySelectorAll('button')].find(b=>b.textContent==='탐색 범위·제외 조건 보기').click();assert.equal(h.$('bt-opt-options').open,true);assert.equal(h.w.document.activeElement,h.$('bt-min_trades'));assert.equal(h.errors.length,0);
@@ -725,16 +753,35 @@ test('자동 탐색 후보가 없어도 진단과 기존 설정·단순 보유 �
 });
 
 test('백테스트 제출 중 취소하면 늦은 작업을 취소하고 결과를 표시하지 않는다',async t=>{
-  let resolveSubmit;const cancellations=[];
-  const h=await harness({fetchImpl:async(url,options)=>{const u=new URL(url);if(u.pathname==='/api/securities')return {ok:true,json:async()=>({as_of:dates.at(-1),items:securities})};if(u.pathname==='/api/backtests')return new Promise(resolve=>{resolveSubmit=()=>resolve({ok:true,json:async()=>({id:'late',status:'queued'})});});if(u.pathname.endsWith('/cancel')){cancellations.push(u.pathname);return {ok:true,json:async()=>({status:'cancelled'})};}return {ok:true,json:async()=>pricePayload('000001')};}});t.after(()=>h.dom.window.close());
+  let resolveSubmit,terminations=0;
+  const h=await harness({Worker:class {
+    postMessage(){resolveSubmit=()=>this.onmessage({data:{error:'늦은 응답'}});}
+    terminate(){terminations++;}
+  }});t.after(()=>h.dom.window.close());
   h.$('tab-backtest').click();h.$('bt-search').value='000001';h.$('bt-search').dispatchEvent(new h.w.Event('input',{bubbles:true}));h.$('bt-matches').querySelector('button').click();h.$('bt-run').click();await flush();
   assert.equal(h.$('bt-cancel').disabled,false);h.$('bt-cancel').click();resolveSubmit();await flush();
-  assert.deepEqual(cancellations,['/api/backtests/late/cancel']);assert.equal(h.$('bt-results').children.length,0);assert.equal(h.$('bt-run').disabled,false);
+  assert.equal(terminations,1);assert.match(h.$('bt-status').textContent,/취소/);assert.ok(!h.requests.some(r=>r.url.pathname.startsWith('/api/backtests')));assert.equal(h.$('bt-results').children.length,0);assert.equal(h.$('bt-run').disabled,false);
 });
 
 test('live backtest: 주식·ETF 성과와 TPE 후보 표시·수동 재현·코드 불러오기', {skip:!process.env.VIEWER_LIVE_URL},async t=>{
   const base=process.env.VIEWER_LIVE_URL;let latest=null;
-  const h=await harness({fetchImpl:async(url,options)=>{const u=new URL(url);const response=await fetch(base+u.pathname+u.search,options);if(u.pathname.startsWith('/api/backtests/')&&!u.pathname.endsWith('/cancel')){const copy=await response.clone().json();if(copy.result)latest=copy.result;}return response;}});t.after(()=>h.dom.window.close());
+  const {Worker:Thread}=require('node:worker_threads');
+  const {pathToFileURL}=require('node:url');
+  const workerURL=pathToFileURL(path.join(root,'web/backtest-worker.js')).href;
+  class BrowserWorker {
+    postMessage(spec){
+      const source=`const {parentPort,workerData}=require('node:worker_threads');
+        const fetchAbsolute=globalThis.fetch;
+        globalThis.fetch=url=>fetchAbsolute(new URL(url,workerData.base));
+        globalThis.self={postMessage:data=>parentPort.postMessage(data)};
+        import(workerData.workerURL).then(()=>self.onmessage({data:workerData.spec}));`;
+      this.thread=new Thread(source,{eval:true,workerData:{spec,workerURL,base}});
+      this.thread.on('message',data=>{if(data.result) latest=data.result;this.onmessage({data});});
+      this.thread.on('error',()=>this.onerror());
+    }
+    terminate(){this.thread?.terminate();}
+  }
+  const h=await harness({Worker:BrowserWorker,fetchImpl:url=>{const u=new URL(url);return fetch(base+u.pathname+u.search);}});t.after(()=>h.dom.window.close());
   async function until(check){const end=Date.now()+30000;while(!check()){assert.ok(Date.now()<end,h.$('bt-status').textContent);await new Promise(r=>setTimeout(r,25));}}
   await until(()=>!h.role(h.panels()[0],'search').disabled);h.$('tab-backtest').click();
   const add=ticker=>{h.$('bt-search').value=ticker;h.$('bt-search').dispatchEvent(new h.w.Event('input',{bubbles:true}));h.$('bt-matches').querySelector('button').click();};add('005930');add('069500');
@@ -756,7 +803,8 @@ test('도움말 검색·목차·키보드 닫기와 포커스 복원은 화면 �
   h.$('help-search').value='슬리피지';h.$('help-search').dispatchEvent(new h.w.Event('input',{bubbles:true}));assert.ok(h.$('help-topics').querySelector('[data-topic="bt-costs"]'));
   h.$('help-topics').querySelector('[data-topic="bt-costs"]').click();assert.match(h.$('help-article').textContent,/150원/);assert.match(h.$('help-article').textContent,/10,010원/);
   h.$('help-search').value='없는검색어qwerty';h.$('help-search').dispatchEvent(new h.w.Event('input',{bubbles:true}));assert.match(h.$('help-article').textContent,/일치하는 설명이 없습니다/);
-  h.$('help-reset').click();assert.equal(h.$('help-topics').querySelectorAll('button').length,16);
+  h.$('help-reset').click();assert.equal(h.$('help-topics').querySelectorAll('button').length,17);
+  assert.ok(h.$('help-topics').querySelector('[data-topic="bt-levels"]'));
   h.$('help-close').focus();h.$('viewer-help').dispatchEvent(new h.w.KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true,cancelable:true}));assert.equal(h.w.document.activeElement,h.$('help-article'));
   h.$('viewer-help').dispatchEvent(new h.w.KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true}));assert.equal(h.w.document.activeElement,h.$('help-close'));
   h.$('viewer-help').dispatchEvent(new h.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));assert.equal(h.$('viewer-help').open,false);assert.equal(h.w.document.activeElement,h.$('open-help'));assert.equal(h.w.document.body.style.overflow,'');

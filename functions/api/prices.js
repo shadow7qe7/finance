@@ -20,16 +20,24 @@ export async function onRequestGet({ request, env }) {
     return await withPriceCatalog(env.MARKET_DATA, async index => {
       const series = await lookupSeries(env.MARKET_DATA, index, ticker, market, basis);
       if (!series) return Response.json({ error: '배포된 가격 이력이 없습니다.' }, { status: 404 });
-      return readPrices(env.MARKET_DATA, ticker, market, basis, series);
+      return readPrices(env.MARKET_DATA, ticker, market, basis, series, params.get('analysis') === '1');
     });
   } catch {
     return Response.json({ error: 'R2 가격 데이터를 읽지 못했습니다.' }, { status: 503 });
   }
 }
 
-async function readPrices(bucket, ticker, market, basis, series) {
+async function readPrices(bucket, ticker, market, basis, series, analysis) {
   const file = await priceObject(bucket, series.key);
-  const rows = await parquetReadObjects({ file: await file.arrayBuffer(), columns });
+  const bytes = await file.arrayBuffer();
+  if (analysis) {
+    if (!series.analysis?.sha256) return Response.json({error:'백테스트용 품질 정보가 아직 게시되지 않았습니다.'}, {status:503});
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+    if (Array.from(hash,b => b.toString(16).padStart(2,'0')).join('') !== series.analysis.sha256) {
+      return Response.json({error:'가격 파일 해시가 일치하지 않습니다.'},{status:503});
+    }
+  }
+  const rows = await parquetReadObjects({ file: bytes, columns });
   const items = rows.map(row => {
     const date = row.date.toISOString().slice(0, 10);
     const [open, high, low, close, volume] = [row.open, row.high, row.low, row.close, row.volume].map(Number);
@@ -41,6 +49,7 @@ async function readPrices(bucket, ticker, market, basis, series) {
   });
   return Response.json({
     ticker, market, basis, as_of: series.as_of,
-    missing_sessions: series.missing_sessions, items,
+    missing_sessions: series.missing_sessions, current_listing_start:series.current_listing_start,
+    analysis:analysis ? series.analysis : undefined, items,
   }, { headers: { 'Cache-Control': 'public, max-age=300' } });
 }

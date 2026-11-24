@@ -1,7 +1,9 @@
 r"""Local viewer and in-memory backtests. Run with .venv\Scripts\python.exe scripts/serve_price_viewer.py."""
 import argparse
 from functools import lru_cache
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 import json
 from pathlib import Path
 import sqlite3
@@ -12,8 +14,8 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from kr_market_data.lifecycle import annotate
-from kr_market_data.price_catalog import securities_from_catalog
+from kr_market_data.lifecycle import LISTINGS, annotate
+from kr_market_data.price_catalog import analysis_metadata, securities_from_catalog
 from kr_market_data.storage import with_quality_flags
 from kr_market_data.investor_flows import query_flows, flow_status
 from kr_market_data.investor_portfolio import query_portfolio
@@ -54,11 +56,17 @@ def securities():
 
 
 @lru_cache(maxsize=24)
-def read_prices(path, ticker, market):
+def read_prices(path, ticker, market, expected_hash=None):
     absolute = (DATA / path).resolve()
     if not absolute.is_relative_to(DATA):
         raise ValueError('Invalid data path')
-    frame = annotate(with_quality_flags(pd.read_parquet(absolute)), ticker, market)
+    source = absolute
+    if expected_hash is not None:
+        body = absolute.read_bytes()
+        if sha256(body).hexdigest() != expected_hash:
+            raise ValueError('가격 파일 해시가 일치하지 않습니다.')
+        source = BytesIO(body)
+    frame = annotate(with_quality_flags(pd.read_parquet(source)), ticker, market)
     records = []
     for row in frame.itertuples():
         records.append({'date': row.date.strftime('%Y-%m-%d'),
@@ -69,7 +77,7 @@ def read_prices(path, ticker, market):
     return records
 
 
-def prices(ticker, market, basis):
+def prices(ticker, market, basis, *, analysis=False):
     db = connection()
     try:
         row = db.execute('SELECT * FROM series WHERE ticker=? AND market=? AND basis=?',
@@ -79,7 +87,9 @@ def prices(ticker, market, basis):
         q = json.loads(row['quality_json'])
         return {'ticker': ticker, 'market': market, 'basis': basis, 'as_of': row['request_end'],
                 'missing_sessions': q.get('missing_sessions', []),
-                'items': read_prices(row['path'], ticker, market)}
+                'current_listing_start': LISTINGS.get(ticker, {}).get('current_start'),
+                'analysis': analysis_metadata(row, q) if analysis else None,
+                'items': read_prices(row['path'], ticker, market, row['sha256'] if analysis else None)}
     finally:
         db.close()
 
@@ -117,7 +127,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if parsed.path in ('/', '/price-viewer.html'):
                 self.send_payload(200, (ROOT / 'web/price-viewer.html').read_bytes(), 'text/html; charset=utf-8')
-            elif parsed.path in ('/investor-portfolio.js', '/viewer-help.js', '/viewer-help.css', '/backtest.js', '/backtest.css', '/investor-flows.js', '/etf-analysis.js', '/indicators.js', '/price-panel.js', '/viewer-profiles.js', '/etf-search.js', '/price-viewer.js', '/price-viewer.css'):
+            elif parsed.path in ('/investor-portfolio.js', '/viewer-help.js', '/viewer-help.css', '/backtest.js', '/backtest.css', '/backtest-worker.js', '/backtest-conditions.js', '/backtest-engine.js', '/backtest-account.js', '/backtest-search.js', '/investor-flows.js', '/etf-analysis.js', '/indicators.js', '/price-panel.js', '/viewer-profiles.js', '/etf-search.js', '/price-viewer.js', '/price-viewer.css'):
                 content_type = 'text/css' if parsed.path.endswith('.css') else 'text/javascript'
                 self.send_payload(200, (ROOT / 'web' / parsed.path[1:]).read_bytes(), content_type + '; charset=utf-8')
             elif parsed.path == '/api/securities':
@@ -126,7 +136,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(200, backtest_jobs().get(parsed.path.rsplit('/',1)[-1]))
             elif parsed.path == '/api/prices':
                 query = parse_qs(parsed.query)
-                self.send_json(200, prices(*(query.get(k, [''])[0] for k in ('ticker','market','basis'))))
+                self.send_json(200, prices(*(query.get(k, [''])[0] for k in ('ticker','market','basis')),
+                                           analysis=query.get('analysis') == ['1']))
             elif parsed.path == '/api/investor-flows':
                 query = parse_qs(parsed.query)
                 self.send_json(200, query_flows(DATA,

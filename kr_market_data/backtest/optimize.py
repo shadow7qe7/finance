@@ -1,7 +1,7 @@
 """TPE searches training only. Freeze candidates before evaluating the holdout."""
 import bisect
 from .engine import run, simulate, check_cancel
-from .schema import strategy, VERSION
+from .schema import strategy, VERSION, search_fields
 
 
 def optimize(data, spec, cancel=None, progress=None):
@@ -24,7 +24,7 @@ def optimize(data, spec, cancel=None, progress=None):
     check_cancel(cancel)
     pool, failures = [], {}
     completed_metrics, tried_settings = [], set()
-    fields = {'ma_cross':['fast','slow'], 'price_ma':['period'], 'rsi':['rsi_period','lower','upper']}[base['strategy']['kind']]
+    fields = search_fields(base['strategy'])
 
     def objective(trial):
         check_cancel(cancel)
@@ -102,7 +102,7 @@ def optimize(data, spec, cancel=None, progress=None):
             benchmarks[label] = None
             continue
         try:
-            benchmarks[label] = simulate(data, {**interval, 'strategy':{**base['strategy'], 'kind':'hold'}}, cancel, detail=False)
+            benchmarks[label] = simulate(data, {**interval, 'strategy':{**base['strategy'], 'kind':'hold', 'sell_kind':'hold'}}, cancel, detail=False)
         except ValueError as exc:
             benchmarks[label] = dict(error=str(exc))
     closed = [m['closed_trades'] for m in completed_metrics]

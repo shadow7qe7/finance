@@ -35,6 +35,34 @@ def config(data, kind='ma_cross', start=40):
 
 
 class EngineTests(unittest.TestCase):
+    def test_independent_rsi_entry_and_ma_exit(self):
+        data = fixture(9)
+        data.open[:] = 100
+        data.close[:] = [110,105,100,95,90,100,110,105,100]
+        cfg = settings(dict(start=data.dates[2], end=data.dates[-1], initial=1000, strategy={
+            'kind':'rsi', 'trigger':'level', 'rsi_period':2, 'lower':30,
+            'buyRule':{'op':'le','split':True,'days':2,'percent':50},
+            'sell_kind':'price_ma','sell_period':2,'sell_trigger':'cross',
+            'sellRule':{'split':True,'percent':10}}))
+        result = run(data, cfg)
+        self.assertEqual([(t['date'],t['side'],t['percent'],t['units']) for t in result['trades']],
+                         [(data.dates[4],'buy',50,5), (data.dates[8],'sell',100,5)])
+        self.assertEqual(result['benchmark']['metrics']['trades'], 1)
+
+    def test_level_short_cashflow_and_partial_cover(self):
+        data = fixture(7)
+        data.open[:] = [100, 100, 100, 80, 80, 80, 80]
+        data.close[:] = [120, 110, 80, 80, 80, 80, 80]
+        cfg = settings(dict(start=data.dates[0], end=data.dates[-1], initial=1000, strategy={
+            'kind':'price_level', 'account':'short', 'sellRule':{'value':120},
+            'buyRule':{'value':80, 'split':True, 'days':2, 'percent':50, 'repeat':'interval'}}))
+        result = run(data, cfg)
+        self.assertEqual([t['action'] for t in result['trades']], ['short','cover','cover'])
+        self.assertEqual(result['position']['units'], -2.5)
+        self.assertEqual(result['position']['cash'], 1400)
+        self.assertEqual(result['metrics']['final'], 1200)
+        self.assertEqual(result['metrics']['closed_trades'], 0)
+
     def test_buy_hold_next_open_and_end_unliquidated(self):
         data=fixture(5);data.open[:]=100;data.close[:]=[100,110,120,130,140]
         s=config(data,'hold',0)
