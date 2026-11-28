@@ -31,7 +31,7 @@
       <label>정렬<select id="ip-sort"><option value="net_desc">순매수 높은 순</option><option value="net_asc">순매도 높은 순</option><option value="buy_desc">매수 높은 순</option><option value="sell_desc">매도 높은 순</option><option value="abs_desc">순매수 절댓값 높은 순</option><option value="name">종목명순</option><option value="ticker">종목코드순</option></select></label>
       <label>종목 구분<select id="ip-filter"><option value="all">전체 매매 종목</option><option value="positive">순매수 종목</option><option value="negative">순매도 종목</option><option value="zero">순매수 0 종목</option></select></label>
       <label>결과 내 검색<input id="ip-search" type="search" maxlength="100" placeholder="종목명 또는 코드"></label></div>
-      <p id="ip-totals"></p><div class="ip-result-layout"><div class="ip-table-column"><div class="flow-table-wrap" role="region" aria-label="투자자별 전체 종목 기간 매매 현황" tabindex="0"><table class="flow-table"><caption id="ip-caption"></caption><thead><tr><th>종목</th><th>시장</th><th>누적 매수</th><th>누적 매도</th><th>기간 순매수 (+/−)</th><th>합산 일수 / 시장 수집일</th><th>차트</th></tr></thead><tbody id="ip-body"></tbody></table></div>
+      <p id="ip-totals"></p><div class="ip-result-layout"><div class="ip-table-column"><div class="flow-table-wrap" role="region" aria-label="투자자별 전체 종목 기간 매매 현황" tabindex="0"><table class="flow-table"><caption id="ip-caption"></caption><thead><tr><th>종목</th><th>시장</th><th>누적 매수</th><th>누적 매도</th><th>기간 순매수 (+/−)</th><th>확인 일수 / 종목 관측일</th><th>차트</th></tr></thead><tbody id="ip-body"></tbody></table></div>
       <div class="ip-controls"><button id="ip-prev" type="button">이전</button><span id="ip-page"></span><button id="ip-next" type="button">다음</button></div></div>
       <aside class="ip-pies" aria-label="전체 종목 순매수·순매도 금액 비중"><label>원형 그래프 상위 종목 수 (N)<input id="ip-topN" type="number" min="1" max="100" step="1"></label><p class="helper">전체 조회 종목의 금액 기준입니다. 표의 검색·필터·페이지·금액/수량 선택과 관계없이 계산합니다. 상위 N개 이외는 기타로 합산합니다.</p><div id="ip-buy-pie"></div><div id="ip-sell-pie"></div></aside></div></div>`;
     for(const [code,label] of Object.entries(institutions)){const l=document.createElement('label'),n=document.createElement('input');n.type='checkbox';n.value=code;l.append(n,document.createTextNode(label));$('institutions').append(l);}
@@ -88,16 +88,18 @@
       const warnings=['저장된 자료만 합산합니다. 미수집 날짜·누락 행은 0으로 간주하지 않으며, 수집일 외 거래일의 완전성은 보장하지 않습니다.'];
       for(const c of payload.coverage){if(!c.days)warnings.push(c.market+'은 선택 기간의 자료가 없습니다.');if(c.available_first&&payload.start<c.available_first)warnings.push(c.market+'의 수집 시작일('+c.available_first+')보다 요청 시작일이 빠릅니다.');if(c.available_last&&payload.end>c.available_last)warnings.push(c.market+'의 최신 수집일 이후 기간이 포함됩니다.');if(c.missing_known_dates.length)warnings.push(c.market+'에 다른 시장·수집 기록으로 확인된 '+c.missing_known_dates.length+'일의 자료가 없습니다.');}
       if(payload.unresolved_attempts.length)warnings.push('완료되지 않은 수집·재수집 기록 '+payload.unresolved_attempts.length+'건이 있습니다.');
-      if(payload.items.some(r=>r.incomplete_days))warnings.push('선택 기관 일부가 누락된 날짜는 합계에서 제외했습니다. 해당 종목의 일수를 확인하세요.');
+      if(payload.items.some(r=>r.incomplete_days))warnings.push('일부 자료가 없는 종목은 확인된 거래만 합산했습니다. 표에서 기관별 누락 일수를 확인하세요.');
       $('warning').textContent=warnings.join(' ');$('warning').hidden=false;
-      const sums=['buy_','sell_','net_'].map(prefix=>rows.reduce((total,r)=>total+BigInt(r[prefix+unit]??'0'),0n));
-      $('totals').textContent=`조회된 매매 종목 ${payload.items.length.toLocaleString()}개 / 현재 필터 ${rows.length.toLocaleString()}개 · 표시 대상 자료 합계: 매수 ${number(sums[0])}${suffix} · 매도 ${number(sums[1])}${suffix} · 순매수 ${number(sums[2],true)}${suffix}`;
+      const sums=['buy_','sell_','net_'].map(prefix=>rows.some(r=>r[prefix+unit]!=null)?rows.reduce((total,r)=>total+BigInt(r[prefix+unit]??'0'),0n):null);
+      $('totals').textContent=`조회된 매매 종목 ${payload.items.length.toLocaleString()}개 / 현재 필터 ${rows.length.toLocaleString()}개 · 표시 대상 확인 거래 합계: 매수 ${number(sums[0])}${suffix} · 매도 ${number(sums[1])}${suffix} · 순매수 ${number(sums[2],true)}${suffix}`;
       $('caption').textContent=`${unit==='value'?'금액 · 원':'수량 · 주'} · 선택 기간 누적 순매수 (실제 보유잔고 아님)`;
       const body=document.createDocumentFragment();
       for(const r of rows.slice(page*100,(page+1)*100)){
         const tr=document.createElement('tr');tr.append(node('th',r.name+' · '+r.ticker),node('td',r.market));
-        for(const prefix of ['buy_','sell_','net_']){const v=r[prefix+unit],td=node('td',number(v,prefix==='net_'));if(prefix==='net_'&&v!=null)td.className=BigInt(v)>0n?'flow-up':BigInt(v)<0n?'flow-down':'flow-zero';tr.append(td);}
-        tr.append(node('td',r.summed_days+' / '+(payload.coverage.find(c=>c.market===r.market)?.days??'—')+(r.incomplete_days?' · 기관 누락 '+r.incomplete_days+'일':'')));
+        for(const prefix of ['buy_','sell_','net_']){const v=r[prefix+unit],td=node('td',v==null?'자료 없음':number(v,prefix==='net_'));if(prefix==='net_'&&v!=null)td.className=BigInt(v)>0n?'flow-up':BigInt(v)<0n?'flow-down':'flow-zero';tr.append(td);}
+        const missing=Object.entries(r.missing_by_investor||{}).filter(([,n])=>n>0)
+          .map(([c,n])=>(institutions[c]||{'8000':'개인','foreign_total':'외국인','7050':'기관 전체'}[c])+' '+n+'일').join(', ');
+        tr.append(node('td',r.summed_days+' / '+r.observed_days+(r.incomplete_days?' · 자료 누락 '+r.incomplete_days+'일'+(missing?' ('+missing+')':''):'')));
         const td=document.createElement('td'),b=node('button','차트');b.type='button';b.onclick=()=>{try{openChart(r);}catch(e){$('status').textContent=e.message;}};td.append(b);tr.append(td);body.append(tr);
       }
       if(!rows.length){const tr=document.createElement('tr'),td=node('td','조건에 맞는 매매 종목이 없습니다.');td.colSpan=7;tr.append(td);body.append(tr);}

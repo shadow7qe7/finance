@@ -36,10 +36,12 @@ export async function batches(items, callback, width = 4) {
 // read() returns a Response; immutable catalogs are shared within one query.
 export function historyReader(read) {
   const catalogs = new Map();
-  const json = key => {
-    if (!catalogs.has(key)) catalogs.set(key, read(key).then(response => key.endsWith('.gz')
+  const readJSON = key => read(key).then(response => key.endsWith('.gz')
       ? new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).json()
-      : response.json()));
+      : response.json());
+  const json = (key,{cache=true}={}) => {
+    if (!cache) return readJSON(key);
+    if (!catalogs.has(key)) catalogs.set(key,readJSON(key));
     return catalogs.get(key);
   };
   async function parquet(key, options = {}) {

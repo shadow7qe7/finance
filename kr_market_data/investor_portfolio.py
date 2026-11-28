@@ -26,9 +26,10 @@ def query_portfolio(root, start, end, investor='8000', institutions=None, market
         attempts = [dict(r) for r in db.execute(
             'SELECT a.date,a.market,a.status FROM attempts a JOIN '
             '(SELECT MAX(id) id FROM attempts GROUP BY date,market) b ON a.id=b.id '
-            "WHERE a.status!='success' AND a.date BETWEEN ? AND ?", (start,end)) if r['market'] in markets]
+            "WHERE a.status!='success' AND a.date BETWEEN ? AND ?", (start,end))]
     finally:
         db.close()
+    unresolved = [r for r in attempts if r['market'] in markets]
     selected = [r for r in partitions if r['market'] in markets and start <= r['date'] <= end]
     paths = []
     for row in selected:
@@ -49,37 +50,43 @@ def query_portfolio(root, start, end, investor='8000', institutions=None, market
     if paths:
         import duckdb
         # Aggregate in HUGEINT so summing a year of int64 daily amounts cannot overflow.
-        columns = ', '.join(f'SUM(CAST({m} AS HUGEINT)) AS {m}' for m in METRICS)
-        totals = ', '.join(f'SUM(CASE WHEN complete THEN {m} ELSE NULL END) AS {m}' for m in METRICS)
+        valid = ' AND '.join(f'{m} IS NOT NULL' for m in METRICS)
+        columns = ', '.join(f'SUM({m}::HUGEINT) FILTER (WHERE selected) AS {m}' for m in METRICS)
+        totals = ', '.join(f'SUM({m}) AS {m}' for m in METRICS)
+        # Each code has already been validated against the fixed investor list.
+        missing = ', '.join(f"COUNT(*) FILTER (WHERE NOT has_{i}) AS missing_{i}" for i in range(len(codes)))
+        seen = ', '.join(f"BOOL_OR(selected AND investor='{code}') AS has_{i}" for i,code in enumerate(codes))
         with duckdb.connect() as con:
             result = con.execute(f'''
-                WITH daily AS (
-                    SELECT market,ticker,date,MAX(name) AS name,
-                        COUNT(*)=? AND COUNT(DISTINCT investor)=? AS complete,
-                        {columns}
+                WITH source AS (
+                    SELECT *, (investor IN (SELECT unnest(?)) AND {valid}) AS selected
                     FROM read_parquet(?, hive_partitioning=false, union_by_name=true)
-                    WHERE investor IN (SELECT unnest(?)) AND market IN (SELECT unnest(?))
-                        AND date BETWEEN ? AND ?
-                    GROUP BY market,ticker,date
+                    WHERE market IN (SELECT unnest(?)) AND date BETWEEN ? AND ?
+                ), daily AS (
+                    SELECT market,ticker,date,MAX(name) AS name,
+                           COUNT(DISTINCT investor) FILTER (WHERE selected) AS observed,
+                           {seen}, {columns}
+                    FROM source GROUP BY market,ticker,date
                 )
                 SELECT market,ticker,arg_max(name,date) AS name,MIN(date) AS first_date,MAX(date) AS last_date,
-                    COUNT(*) AS observed_days,COUNT(*) FILTER (WHERE complete) AS summed_days,
-                    COUNT(*) FILTER (WHERE NOT complete) AS incomplete_days,
-                    {totals},
-                    BOOL_OR(buy_volume!=0 OR sell_volume!=0 OR buy_value!=0 OR sell_value!=0) AS traded
+                    COUNT(*) AS observed_days,COUNT(*) FILTER (WHERE observed>0) AS summed_days,
+                    COUNT(*) FILTER (WHERE observed<?) AS incomplete_days,
+                    {missing}, {totals},
+                    COALESCE(BOOL_OR(buy_volume!=0 OR sell_volume!=0 OR buy_value!=0 OR sell_value!=0),false) AS traded
                 FROM daily GROUP BY market,ticker
-                HAVING traded OR COUNT(*) FILTER (WHERE NOT complete)>0
+                HAVING traded OR incomplete_days>0
                 ORDER BY market,ticker
-            ''', [len(codes),len(codes),paths,codes,list(markets),start,end])
+            ''', [codes,paths,list(markets),start,end,len(codes)])
             fields = [c[0] for c in result.description]
             for values in result.fetchall():
                 row = dict(zip(fields, values))
+                row['missing_by_investor'] = {code: row.pop(f'missing_{i}') for i,code in enumerate(codes)}
                 for metric in METRICS:
                     row[metric] = str(row[metric]) if row[metric] is not None else None
                 for key in ('first_date','last_date'):
                     row[key] = str(row[key])[:10]
                 items.append(row)
     return dict(start=start,end=end,investor=investor,codes=codes,
-        label=' + '.join(LABELS[c] for c in codes),coverage=coverage,unresolved_attempts=attempts,
+        label=' + '.join(LABELS[c] for c in codes),coverage=coverage,unresolved_attempts=unresolved,
         items=items,units={'value':'KRW','volume':'shares','encoding':'integer_string'},
         note='기간 내 저장 자료의 매수·매도 차이입니다. 기간 이전 보유량, 현재 보유잔고, 평가금액 또는 수익률을 뜻하지 않습니다.')

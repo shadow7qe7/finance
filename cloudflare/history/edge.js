@@ -2,7 +2,7 @@ import { historyReader, BadQuery, MissingObject } from './reader.js';
 import { query,planType } from './query.js';
 import { withPriceCatalog,securitiesResponse } from '../price-catalog.js';
 
-const immutableFlow = /^investor-flows\/v1\/(?:catalog\/\d{4}-\d\d-\d\d\/[a-f0-9]{64}\.json|views\/recent-[a-f0-9]{64}\.json\.gz|data\/(?:KOSPI|KOSDAQ)\/\d{4}-\d\d-\d\d\/[a-f0-9]{32}\.parquet)$/;
+const immutableFlow = /^investor-flows\/v1\/(?:catalog\/\d{4}-\d\d-\d\d\/[a-f0-9]{64}\.json|views\/(?:recent|portfolio-\d{4}-\d\d)-[a-f0-9]{64}\.json\.gz|data\/(?:KOSPI|KOSDAQ)\/\d{4}-\d\d-\d\d\/[a-f0-9]{32}\.parquet)$/;
 const immutableETF = /^etf-holdings\/v1\/(?:catalog\/\d{4}-\d\d-\d\d\/[a-f0-9]{64}\.json|views\/[A-Z0-9]{3}-[a-f0-9]{64}\.json|data\/\d{4}-\d\d-\d\d\/(?:[a-f0-9]{32}|pending-[a-f0-9]{64})\.parquet)$/;
 export function publicKey(key) {
   return key==='investor-flows/v1/index.json' || key==='etf-holdings/v1/index.json' || immutableFlow.test(key) || immutableETF.test(key);
@@ -50,7 +50,7 @@ export async function respond({env,request}) {
     const aggregating = route==='etf-search' || route==='investor-portfolio' ||
       url.searchParams.has('component') || url.searchParams.get('mode')==='history';
     const reader = historyReader(key => {
-      if (++reads>30 || (key.endsWith('.parquet') && (aggregating || route==='investor-flows'))) throw new QueryBudget();
+      if (++reads>30 || key.includes('/views/portfolio-') || (key.endsWith('.parquet') && (aggregating || route==='investor-flows'))) throw new QueryBudget();
       return read(env.MARKET_DATA,key);
     });
     try {

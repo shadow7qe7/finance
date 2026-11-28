@@ -23,7 +23,7 @@ export async function flowQuery(route, params, reader) {
     });
     return {markets:status,latest_attempts:attempts};
   }
-  if (route === 'investor-portfolio') return portfolio(params,reader,parts,attempts);
+  if (route === 'investor-portfolio') return portfolio(params,reader,parts,attempts,index.portfolio_months);
   const code = ticker(params.get('ticker')), market = params.get('market') || 'KOSPI';
   const investor = params.get('investor');
   const start = day(params.get('start') || '2026-01-01'), end = day(params.get('end') || '9999-12-31');
@@ -63,7 +63,18 @@ export async function flowQuery(route, params, reader) {
     unresolved_attempts:attempts.filter(r => r.market === market && r.status !== 'success' && r.date >= start && r.date <= end),
     items:dates.flatMap(date => byDate.get(date) || [])};
 }
-async function portfolio(params,reader,parts,attempts) {
+function countDays(mask) {
+  let count=0;
+  while(mask) { mask &= mask-1; count++; }
+  return count;
+}
+function wholeMonth(month,start,end) {
+  const [year,n]=month.split('-').map(Number);
+  const last=new Date(Date.UTC(year,n,0)).getUTCDate();
+  return start<=month+'-01' && end>=month+'-'+last;
+}
+
+async function portfolio(params,reader,parts,attempts,months={}) {
   const start = day(params.get('start')), end = day(params.get('end'));
   const selected = (params.get('markets') ?? markets.join(',')).split(',');
   const investor = params.get('investor') || '8000';
@@ -71,38 +82,70 @@ async function portfolio(params,reader,parts,attempts) {
   requireValue(start <= end && selection(selected,markets),'시장과 기간을 확인하세요.');
   requireValue(selection(codes,investor === 'custom' ? institutions : ['8000','7050','foreign_total']), '투자자 유형을 확인하세요.');
   const unresolved = attempts.filter(r => r.status !== 'success' && selected.includes(r.market) && r.date >= start && r.date <= end);
-  const known = within([...new Set([...Object.keys(parts.KOSPI),...Object.keys(parts.KOSDAQ),...unresolved.map(r => r.date)])],start,end);
-  const tasks = [];
+  const known = within([...new Set([...Object.keys(parts.KOSPI),...Object.keys(parts.KOSDAQ),...attempts.map(r => r.date)])],start,end);
+  const tasks = [], fullMonths = new Set();
   const coverage = selected.map(market => {
     const all = Object.keys(parts[market]).sort(), dates = within(all,start,end);
-    tasks.push(...dates.map(date => ({market,date,key:parts[market][date].key})));
+    for(const date of dates) {
+      const month=date.slice(0,7);
+      if(months[month] && wholeMonth(month,start,end)) fullMonths.add(month);
+      else tasks.push({market,date,key:parts[market][date].key});
+    }
     return {market,days:dates.length,first:dates[0] || null,last:dates.at(-1) || null,available_first:all[0] || null,
       available_last:all.at(-1) || null,missing_known_dates:known.filter(d => !parts[market][d])};
   });
   const totals = new Map();
-  await batches(tasks,async ({market,date,key}) => {
-    const rows = await reader.parquet(key,{columns:['ticker','name','investor',...metrics]});
-    const daily = new Map();
-    for (const r of rows) {
-      if (!codes.includes(r.investor)) continue;
-      let group = daily.get(r.ticker);
-      if (!group) daily.set(r.ticker,group = {name:r.name,count:0,codes:new Set(),...zeros()});
-      group.count++; group.codes.add(r.investor);
-      for (const metric of metrics) group[metric] += BigInt(r[metric]);
+  function merge(market,ticker,name,month,expected,groups) {
+    const dateOf=n=>month+'-'+String(n).padStart(2,'0');
+    const first=dateOf(32-Math.clz32(expected & -expected)), last=dateOf(32-Math.clz32(expected));
+    const id=market+'/'+ticker;
+    let total=totals.get(id);
+    if(!total) {
+      total={market,ticker,name,first_date:first,last_date:last,observed_days:0,summed_days:0,
+        incomplete_days:0,missing_by_investor:Object.fromEntries(codes.map(c=>[c,0])),traded:false,...zeros()};
+      totals.set(id,total);
     }
-    for (const [ticker,r] of daily) {
-      const id = market + '/' + ticker;
-      let total = totals.get(id);
-      if (!total) totals.set(id,total = {market,ticker,name:r.name,first_date:date,last_date:date,
-        observed_days:0,summed_days:0,incomplete_days:0,traded:false,...zeros()});
-      if (date < total.first_date) total.first_date = date;
-      if (date >= total.last_date) { total.last_date = date; total.name = r.name; }
-      total.observed_days++;
-      total.traded ||= !!(r.buy_value || r.sell_value || r.buy_volume || r.sell_volume);
-      if (r.count !== codes.length || r.codes.size !== codes.length) {total.incomplete_days++; continue;}
-      total.summed_days++;
-      for (const metric of metrics) total[metric] += r[metric];
+    if(first<total.first_date) total.first_date=first;
+    if(last>=total.last_date) {total.last_date=last;total.name=name;}
+    let any=0, complete=expected;
+    for(const [i,group] of groups.entries()) {
+      const mask=group?.[0] ?? 0;
+      total.missing_by_investor[codes[i]]+=countDays(expected & ~mask);
+      any |= mask;
+      complete &= mask;
+      if(!group) continue;
+      for(let j=0;j<metrics.length;j++) {
+        const value=BigInt(group[j+1]);
+        total[metrics[j]]+=value;
+        if(value!==0n) total.traded=true;
+      }
     }
+    total.observed_days+=countDays(expected);
+    total.summed_days+=countDays(any);
+    total.incomplete_days+=countDays(expected & ~complete);
+  }
+  await batches([...fullMonths],async month=>{
+    const pack=await reader.json(months[month],{cache:false});
+    if(pack.version!==1 || pack.month!==month || pack.metrics.join()!==metrics.join()) throw Error('월별 포트폴리오 자료 형식을 확인하세요.');
+    const indices=codes.map(c=>pack.codes.indexOf(c));
+    if(indices.includes(-1)) throw Error('월별 투자자 분류를 확인하세요.');
+    for(const [market,ticker,name,expected,groups] of pack.stocks) {
+      if(selected.includes(market)) merge(market,ticker,name,month,expected,indices.map(i=>groups[i]));
+    }
+  },2);
+  await batches(tasks,async ({market,date,key})=>{
+    const bit=1 << (Number(date.slice(-2))-1), month=date.slice(0,7);
+    const rows=await reader.parquet(key,{columns:['ticker','name','investor',...metrics]});
+    const daily=new Map();
+    for(const row of rows) {
+      let stock=daily.get(row.ticker);
+      if(!stock) daily.set(row.ticker,stock={name:row.name,groups:Array(codes.length).fill(null)});
+      const i=codes.indexOf(row.investor);
+      if(i<0 || metrics.some(m=>row[m]==null)) continue;
+      if(stock.groups[i]) throw Error('일별 수급 자료의 투자자 행이 중복되었습니다.');
+      stock.groups[i]=[bit,...metrics.map(m=>row[m])];
+    }
+    for(const [ticker,stock] of daily) merge(market,ticker,stock.name,month,bit,stock.groups);
   });
   const items = [...totals.values()].filter(r => r.traded || r.incomplete_days)
     .sort((a,b) => a.market.localeCompare(b.market) || a.ticker.localeCompare(b.ticker));

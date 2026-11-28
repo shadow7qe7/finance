@@ -173,16 +173,20 @@ class PricePublicationTests(unittest.TestCase):
         self.assertNotIn(original, self.objects)
         self.assertEqual(run('etf-holdings')['uploaded'], 0)
 
-        frame = pd.DataFrame({'ticker': ['005930']})
+        from kr_market_data.investor_flows import METRICS
+        frame = pd.DataFrame([dict(ticker='005930', investor='8000', market='KOSPI', name='삼성전자',
+                                   **{metric: 0 for metric in METRICS})])
         for day in (first, second):
-            flows.save(frame, day, 'KOSPI')
+            flows.save(frame.assign(date=day), day, 'KOSPI')
         run('investor-flows')
         old = entries('investor-flows', first)['KOSPI']['key']
         preserved = entries('investor-flows', second)['KOSPI']['key']
-        flows.save(frame, first, 'KOSPI')
+        month_key = json.loads(self.objects['investor-flows/v1/index.json'])['portfolio_months']['2026-01']
+        flows.save(frame.assign(date=first, buy_value=123, net_value=123), first, 'KOSPI')
         run('investor-flows')
         self.assertNotIn(old, self.objects)
         self.assertIn(preserved, self.objects)
+        self.assertNotIn(month_key, self.objects)
         self.assertIn(entries('etf-holdings', first)['069500']['key'], self.objects)
         flows.db.execute('DELETE FROM partitions WHERE date=?', (first,))
         flows.db.commit()

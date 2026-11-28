@@ -8,6 +8,7 @@ __pycache__/
 /reports/
 /backups/
 .test-tmp/
+/data/portfolio_monthly/
 *.log
 .env.*
 !.env.example

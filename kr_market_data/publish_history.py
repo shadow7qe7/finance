@@ -71,7 +71,12 @@ def build_flows(root):
     partitions = {market: {day: entries[market] for day, entries in days.items() if market in entries}
                   for market in ('KOSPI', 'KOSDAQ')}
     recent = recent_flow_views(partitions, files)
-    return finish(FLOW, days, files, partitions=partitions, attempts=attempts, recent=recent)
+    from .portfolio_monthly import monthly_views
+    monthly = monthly_views(root, days, files, FLOW)
+    assets, index, summary = finish(FLOW, days, files, partitions=partitions, attempts=attempts,
+                                   recent=recent, portfolio_months=monthly)
+    summary.update(portfolio_months=len(monthly), portfolio_month_bytes=sum(files[k].size for k in monthly.values()))
+    return assets, index, summary
 
 
 def recent_flow_views(partitions, files):
@@ -200,7 +205,8 @@ def check_coverage(client, bucket, previous_index, index, assets):
 
 
 def managed(prefix, data_path):
-    return re.compile(re.escape(prefix) + rf'(?:catalog/{DAY}/{HASH}\.json|views/[0-9A-Z]{{3}}-{HASH}\.json|views/recent-{HASH}\.json\.gz|data/{data_path}\.parquet)')
+    portfolio = rf'|views/portfolio-\d{{4}}-\d{{2}}-{HASH}\.json\.gz' if prefix == FLOW else ''
+    return re.compile(re.escape(prefix) + rf'(?:catalog/{DAY}/{HASH}\.json|views/[0-9A-Z]{{3}}-{HASH}\.json|views/recent-{HASH}\.json\.gz{portfolio}|data/{data_path}\.parquet)')
 
 
 HISTORY = {

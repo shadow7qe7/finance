@@ -24,9 +24,46 @@ test('포트폴리오는 불완전 기관 거래일을 표시하며 원 단위 �
     parquet:async key=> key==='a' ? [row('1000',9007199254740993n),row('6000',1n)] : [row('6000',4n)]};
   const p=new URLSearchParams({investor:'custom',institutions:'1000,6000',markets:'KOSPI',start:'20260102',end:'20260105'});
   const {items:[result]}=await query('investor-portfolio',p,reader);
-  assert.equal(result.net_value,'9007199254740994');
+  assert.equal(result.net_value,'9007199254740998');
   assert.equal(result.incomplete_days,1);
-  assert.equal(result.summed_days,1);
+  assert.equal(result.summed_days,2);
+  assert.deepEqual(result.missing_by_investor,{'1000':1,'6000':0});
+});
+
+test('경계일과 월합계가 일별 원본과 일치하고 미확인·0·기관별 중복 누락을 구분한다',async()=>{
+  const metrics=['buy_volume','sell_volume','net_volume','buy_value','sell_value','net_value'];
+  const codes=['2000','4000'];
+  const row=(ticker,investor,value)=>({ticker,investor,name:ticker,
+    ...Object.fromEntries(metrics.map(m=>[m,m.startsWith('sell')?0:value]))});
+  const data={
+    '2026-08-31':[row('A','2000',2),row('A','4000',0)],
+    '2026-09-01':[row('A','2000',1000000000),row('B','8000',1),row('C','2000',0)],
+    '2026-09-02':[row('A','2000',300000000),row('A','4000',200000000)],
+    '2026-10-01':[row('A','4000',3)],
+  };
+  const parts=Object.fromEntries(Object.keys(data).map(d=>[d,{key:d}]));
+  const group=(mask,v)=>[mask,...metrics.map(m=>m.startsWith('sell')?'0':String(v))];
+  const pack={version:1,month:'2026-09',metrics,codes,stocks:[
+    ['KOSPI','A','A',3,[group(3,1300000000),group(2,200000000)]],
+    ['KOSPI','B','B',1,[null,null]],['KOSPI','C','C',1,[group(1,0),null]]
+  ]};
+  const p=new URLSearchParams({start:'2026-08-31',end:'2026-10-01',markets:'KOSPI',investor:'custom',institutions:codes.join(',')});
+  const reads=[];
+  const index={partitions:{KOSPI:parts,KOSDAQ:{}},attempts:[{date:'2026-09-03',market:'KOSPI',status:'failed'}]};
+  const reader={json:async key=>{reads.push(key);return key==='month'?pack:index;},
+    parquet:async key=>{reads.push(key);return data[key];}};
+  const daily=await query('investor-portfolio',p,reader);
+  index.portfolio_months={'2026-09':'month'};reads.length=0;
+  const result=await query('investor-portfolio',p,reader);
+  assert.deepEqual(result,daily);
+  assert.deepEqual(reads.sort(),[FLOW+'index.json','2026-08-31','month','2026-10-01'].sort());
+  assert.deepEqual(result.coverage[0].missing_known_dates,['2026-09-03']);
+  const [a,b,c]=result.items;
+  assert.equal(a.net_value,'1500000005');assert.equal(a.incomplete_days,2);
+  assert.equal(b.net_value,null);assert.equal(b.incomplete_days,1);assert.deepEqual(b.missing_by_investor,{'2000':1,'4000':1});
+  assert.equal(c.net_value,'0');assert.equal(c.summed_days,1);
+  p.set('start','2026-09-01');p.set('end','2026-09-30');
+  assert.equal((await query('investor-portfolio',p,reader)).items[0].net_value,'1500000000');
 });
 
 test('ETF 구성 이력은 자료가 없는 거래일을 건너 비교하지 않는다',async () => {
