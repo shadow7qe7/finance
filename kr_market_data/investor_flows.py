@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import pandas as pd
 
-from .collector import Collector, compact
+from .collector import Collector, compact, trading_days
 from .provider import DataUnavailable
 from .storage import ValidationError, utc_now
 
@@ -292,13 +292,7 @@ class FlowCollector:
         overlap = self.config.get("investor_refresh_overlap_days", 10)
         if type(overlap) is not int or overlap < 1:
             raise ValueError("investor_refresh_overlap_days must be a positive integer")
-        calendar = pd.DatetimeIndex(self.provider.calendar(compact(start), compact(end)))
-        if (calendar.empty or calendar.has_duplicates or calendar.isna().any()
-                or calendar.tz is not None or not calendar.equals(calendar.normalize())
-                or (calendar < pd.Timestamp(start)).any() or (calendar > pd.Timestamp(end)).any()
-                or calendar.max() != pd.Timestamp(end)):
-            raise ValidationError("Invalid or incomplete trading calendar")
-        days = calendar.sort_values().strftime("%Y-%m-%d").tolist()[:limit_days]
+        days = trading_days(self.provider, start, end, limit_days)
         refresh_from = (pd.Timestamp(end) - pd.Timedelta(days=overlap - 1)).strftime("%Y-%m-%d")
         summary = {"start": start, "end": end, "selected_days": len(days), "markets": list(markets),
                    "success": 0, "skipped": 0, "failed": 0, "rows": 0}

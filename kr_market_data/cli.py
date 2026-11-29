@@ -109,7 +109,7 @@ def main():
     commands.add_parser("status")
     commands.add_parser("configure-r2", help="현재 Windows 사용자용 R2 게시 키를 암호화하여 저장")
     publish_commands = {"publish-prices": "주식·ETF 가격", "publish-investor-flows": "투자자 일별 매매",
-                        "publish-etf-holdings": "ETF 일별 구성종목"}
+                        "publish-etf-holdings": "ETF 일별 구성종목", "publish-fundamentals": "종목 조건검색 자료"}
     for name, label in publish_commands.items():
         command = commands.add_parser(name, help=f"{label} 이력을 R2에 게시하고 교체된 버전 정리")
         command.add_argument("--bucket", default="orca-market-data", help="게시할 R2 버킷")
@@ -120,6 +120,12 @@ def main():
     flows.add_argument("--markets", nargs="+", choices=["KOSPI", "KOSDAQ"], default=["KOSPI", "KOSDAQ"])
     flows.add_argument("--limit-days", type=int, help="Only the first N trading days in the requested range")
     flows.add_argument("--force", action="store_true", help="Refetch all selected daily partitions")
+    fundamentals = commands.add_parser("collect-fundamentals", help="주식의 일별 EPS·PER·PBR 등 투자지표 수집")
+    fundamentals.add_argument("--start", default="2026-01-01", help="시작일, 기본 20260101")
+    fundamentals.add_argument("--end", help="종료일, 생략 시 최근 완료 거래일")
+    fundamentals.add_argument("--markets", nargs="+", choices=["KOSPI", "KOSDAQ"], default=["KOSPI", "KOSDAQ"])
+    fundamentals.add_argument("--limit-days", type=int, help="조회 기간의 첫 N거래일만 선택")
+    fundamentals.add_argument("--force", action="store_true", help="선택한 시장·날짜의 저장 자료도 다시 수집")
     commands.add_parser("investor-flow-status", help="Show saved daily flow coverage and latest attempts")
     holdings = commands.add_parser("collect-etf-holdings", help="ETF 구성종목의 일별 스냅샷 수집")
     holdings.add_argument("--start", default="2026-01-01", help="시작일, 기본 20260101")
@@ -197,18 +203,18 @@ def main():
         parser.error("--max-requests must be positive")
     if args.command == "review" and args.recheck and args.repair_candidates:
         parser.error("Run --recheck before --repair-candidates, not together")
-    if args.command in ("collect-investor-flows", "query-investor-flows"):
+    if args.command in ("collect-investor-flows", "query-investor-flows", "collect-fundamentals"):
         from .investor_flows import date_arg, LABELS
         try:
             args.start = date_arg(args.start)
             args.end = date_arg(args.end) if args.end else None
             if args.end and args.start > args.end:
-                raise ValueError("--start must not be after --end")
-            if args.command == "collect-investor-flows":
+                raise ValueError("시작일이 종료일보다 늦습니다.")
+            if args.command in ("collect-investor-flows", "collect-fundamentals"):
                 if args.limit_days is not None and args.limit_days < 1:
-                    raise ValueError("--limit-days must be positive")
+                    raise ValueError("--limit-days는 1 이상이어야 합니다.")
                 if len(set(args.markets)) != len(args.markets):
-                    raise ValueError("Duplicate markets")
+                    raise ValueError("같은 시장을 중복 선택했습니다.")
             elif args.investor is not None and args.investor not in LABELS:
                 raise ValueError("Unknown investor code")
         except ValueError as exc:
@@ -227,7 +233,7 @@ def main():
                 raise ValueError("시작일이 종료일보다 늦습니다.")
         except ValueError as exc:
             parser.error(str(exc))
-    if args.command in ("diagnose", "collect", "collect-investor-flows", "collect-etf-holdings", "_probe") or (args.command == "review" and (args.recheck or args.repair_candidates)):
+    if args.command in ("diagnose", "collect", "collect-fundamentals", "collect-investor-flows", "collect-etf-holdings", "_probe") or (args.command == "review" and (args.recheck or args.repair_candidates)):
         try:
             ensure_krx_credentials()
         except (RuntimeError, EOFError, KeyboardInterrupt) as exc:
@@ -242,6 +248,19 @@ def main():
         return 0 if result["ok"] else 2
     if args.command == "diagnose":
         return diagnose(config_path, config, args.end, args.history, args.checks)
+    if args.command == "collect-fundamentals":
+        from .fundamentals import collect_fundamentals
+        try:
+            provider = PykrxProvider(config["request_interval_seconds"], config["request_timeout_seconds"], config["retry_attempts"])
+            result = collect_fundamentals(provider, config_path.parent / config["data_dir"], config,
+                                          args.start, args.end, args.markets, args.limit_days, args.force)
+            dump(config_path.parent / "reports" / "fundamentals.json", result)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 2 if result["failed"] else 0
+        except Exception as exc:
+            detail = str(exc) if isinstance(exc, (ValueError, DataUnavailable)) else type(exc).__name__
+            print(f"투자지표 수집 중단 · {detail}", file=sys.stderr)
+            return 2
     if args.command == "migrate-etf-holdings":
         from .etf_holdings_storage import migrate_holdings
         try:

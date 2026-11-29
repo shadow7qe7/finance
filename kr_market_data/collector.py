@@ -26,6 +26,16 @@ def compact(day):
     return pd.Timestamp(day).strftime("%Y%m%d")
 
 
+def trading_days(provider, start, end, limit=None):
+    """Read an inclusive calendar ending on a previously resolved trading day."""
+    days = pd.DatetimeIndex(provider.calendar(compact(start), compact(end)))
+    if (days.empty or days.has_duplicates or days.hasnans or days.tz is not None
+            or not days.equals(days.normalize()) or days.min() < pd.Timestamp(start)
+            or days.max() != pd.Timestamp(end)):
+        raise ValidationError("거래일 목록이 올바르지 않거나 마지막 거래일이 빠졌습니다.")
+    return days.sort_values()[:limit].strftime("%Y-%m-%d").tolist()
+
+
 class Collector:
     def __init__(self, provider, store, config):
         self.provider, self.store, self.config = provider, store, config

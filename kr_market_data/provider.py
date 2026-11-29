@@ -110,6 +110,11 @@ class PykrxProvider:
         return self.call(self.stock.get_market_net_purchases_of_equities_by_ticker,
                          day, day, market=market, investor=investor)
 
+    def fundamentals(self, day, market):
+        # The high-level wrapper turns KRX's missing indicator ("-") into zero.
+        from pykrx.website.krx.market.core import PER_PBR_배당수익률_전종목
+        return self.call(PER_PBR_배당수익률_전종목().fetch, day, {"KOSPI": "STK", "KOSDAQ": "KSQ"}[market])
+
     def etf_holdings(self, day, ticker):
         # Preserve missing values and original identifiers; the public wrapper
         # replaces '-' with zero and truncates some foreign security codes.

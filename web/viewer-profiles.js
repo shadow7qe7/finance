@@ -73,7 +73,7 @@ window.createViewerProfiles = function (options) {
           indicators:MarketIndicators.normalize(indicators),flowDays:oneOf(s.flowDays,[5,10,15,20],'수급 기간'),
           flowSide:oneOf(s.flowSide,['net','buy','sell'],'매매 구분'),flowUnit:oneOf(s.flowUnit,['value','volume'],'수급 단위'),investors:[...new Set(s.investors)],etf,detailLayout}};
     });
-    const activeTab=oneOf(value.activeTab===undefined?'charts':value.activeTab,['charts','etf-search','backtest','investor-portfolio'],'화면 탭');
+    const activeTab=oneOf(value.activeTab===undefined?'charts':value.activeTab,['charts','etf-search','backtest','screener','investor-portfolio'],'화면 탭');
     const backtest=window.BacktestSettings.validate(value.backtest);
     const etfQuery=value.etfQuery===undefined?'':value.etfQuery;
     requireValue(typeof etfQuery==='string'&&etfQuery.length<=500,'ETF 검색식은 500자 이하로 입력하세요.');

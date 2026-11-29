@@ -9,6 +9,7 @@ __pycache__/
 /backups/
 .test-tmp/
 /data/portfolio_monthly/
+/data/fundamentals/
 *.log
 .env.*
 !.env.example

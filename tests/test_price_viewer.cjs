@@ -41,7 +41,7 @@ async function harness({deferred=false,fetchImpl=null,Worker=null,storage=null,s
     if (deferred && parsed.pathname!=='/api/securities') return new Promise(resolve=>pending.push({url:parsed,signal:options.signal,resolve:(value=payload)=>resolve({ok:true,json:async()=>value})}));
     return {ok:true,json:async()=>payload};
   };
-  for (const file of ['etf-analysis.js','investor-flows.js','investor-portfolio.js','indicators.js','price-panel.js','backtest-conditions.js','backtest.js','viewer-profiles.js','etf-search.js','price-viewer.js','viewer-help.js']) w.eval(fs.readFileSync(path.join(root,'web',file),'utf8'));
+  for (const file of ['etf-analysis.js','investor-flows.js','investor-portfolio.js','indicators.js','price-panel.js','backtest-conditions.js','backtest.js','viewer-profiles.js','etf-search.js','screener.js','price-viewer.js','viewer-help.js']) w.eval(fs.readFileSync(path.join(root,'web',file),'utf8'));
   await flush();
   const $ = id=>w.document.getElementById(id);
   const panels = ()=>[...w.document.querySelectorAll('.price-panel')];
@@ -52,6 +52,31 @@ async function harness({deferred=false,fetchImpl=null,Worker=null,storage=null,s
   const bulk = settings=>{for(const [key,value] of Object.entries(settings))change($('global-'+key),value);$('apply-all').click();};
   return {dom,w,$,panels,role,change,choose,add,bulk,requests,pending,observers,draws,errors};
 }
+
+test('조건검색과 지정 종목 알림은 독립적이며 신규 충족만 알린다',async t=>{
+  let version=1,per=20;
+  const payload=()=>({version:String(version),markets:{KOSPI:['2026-11-27','2025-11-27','2024-11-27']},metrics:['eps','per'],
+    items:[{market:'KOSPI',ticker:'005930',name:'삼성전자',per,eps:3000,history:[[2000,15],[1000,20]]},
+           {market:'KOSPI',ticker:'000001',name:'다른 종목',per:5,eps:10,history:[null,null]}]});
+  const h=await harness({fetchImpl:async url=>{
+    const u=new URL(url);return {ok:true,json:async()=>u.pathname==='/api/screener'?
+      u.searchParams.get('version')===String(version)?{unchanged:true}:payload():{as_of:'2026-11-27',items:securities}};
+  }});t.after(()=>h.dom.window.close());const $=h.$;
+  $('tab-screener').click();await flush();$('sc-search').click();await flush();
+  assert.match($('sc-results').textContent,/다른 종목/);assert.doesNotMatch($('sc-results').textContent,/삼성전자/);
+  $('sc-ticker').value='005930';$('sc-save').click();await flush();assert.match($('sc-watches').textContent,/미충족/);
+  const refresh=async v=>{per=v;version++;$('sc-refresh').click();await flush();};
+  await refresh(10);assert.equal($('sc-events').children.length,1);
+  assert.match($('screen-alert-banner').textContent,/삼성전자/);
+  await refresh(null);await refresh(8);assert.equal($('sc-events').children.length,1);
+  $('sc-master').click();await refresh(20);await refresh(8);assert.equal($('sc-events').children.length,1);
+  $('sc-master').click();await flush();await refresh(20);await refresh(6);assert.equal($('sc-events').children.length,2);
+  $('sc-watches').querySelector('button').click();await refresh(20);await refresh(5);assert.equal($('sc-events').children.length,2);
+  const [field,op]=$('sc-rules').querySelectorAll('select');h.change(field,'eps');h.change(op,'up');
+  $('sc-rules').querySelector('input').value=2;$('sc-search').click();await flush();
+  assert.match($('sc-results').textContent,/삼성전자/);assert.match($('sc-status').textContent,/자료 부족 1종목/);
+  assert.deepEqual(h.errors,[]);
+});
 
 test('차트 자동완성은 영문 ETF 코드·이름의 대소문자와 공백을 구분하지 않는다',async t=>{
   const etf={ticker:'0087F0',name:'ACE 차이나AI빅테크TOP2+액티브',market:'ETF',active:true};
@@ -803,7 +828,8 @@ test('도움말 검색·목차·키보드 닫기와 포커스 복원은 화면 �
   h.$('help-search').value='슬리피지';h.$('help-search').dispatchEvent(new h.w.Event('input',{bubbles:true}));assert.ok(h.$('help-topics').querySelector('[data-topic="bt-costs"]'));
   h.$('help-topics').querySelector('[data-topic="bt-costs"]').click();assert.match(h.$('help-article').textContent,/150원/);assert.match(h.$('help-article').textContent,/10,010원/);
   h.$('help-search').value='없는검색어qwerty';h.$('help-search').dispatchEvent(new h.w.Event('input',{bubbles:true}));assert.match(h.$('help-article').textContent,/일치하는 설명이 없습니다/);
-  h.$('help-reset').click();assert.equal(h.$('help-topics').querySelectorAll('button').length,17);
+  h.$('help-reset').click();assert.equal(h.$('help-topics').querySelectorAll('button').length,18);
+  assert.ok(h.$('help-topics').querySelector('[data-topic="screener"]'));
   assert.ok(h.$('help-topics').querySelector('[data-topic="bt-levels"]'));
   h.$('help-close').focus();h.$('viewer-help').dispatchEvent(new h.w.KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true,cancelable:true}));assert.equal(h.w.document.activeElement,h.$('help-article'));
   h.$('viewer-help').dispatchEvent(new h.w.KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true}));assert.equal(h.w.document.activeElement,h.$('help-close'));
@@ -880,6 +906,28 @@ test('live local server: ten stocks, static assets and actual stored prices/flow
   h.$('apply-all').click();
   for(const p of h.panels())for(const id of ['volume','rsi','macd','stoch','atr','obv'])assert.equal(h.role(p,id+'-pane').hidden,false);
   assert.equal(h.errors.length,0);
+});
+
+test('live 조건검색 자료를 조회하고 현재 조건으로 종목 알림을 등록한다', {skip:!process.env.VIEWER_LIVE_URL},async t=>{
+  const base=process.env.VIEWER_LIVE_URL;
+  const h=await harness({fetchImpl:url=>{const u=new URL(url);return fetch(base+u.pathname+u.search);}});
+  t.after(()=>h.dom.window.close());
+  h.$('tab-screener').click();
+  const deadline=Date.now()+30000;
+  while(!h.$('sc-stocks').children.length){
+    assert.ok(Date.now()<deadline,h.$('sc-source').textContent);
+    await new Promise(r=>setTimeout(r,50));
+  }
+  const payload=await (await fetch(base+'/api/screener')).json();
+  h.$('sc-add').click();
+  h.change(h.$('sc-rules').lastElementChild.querySelector('select'),'ma_gap');
+  h.$('sc-search').click();await flush();
+  const count=payload.items.filter(s=>s.per>0&&s.per<=10&&s.sma120>0&&s.close>=s.sma120).length;
+  assert.ok(h.$('sc-status').textContent.includes('일치 '+count.toLocaleString()+'종목'));
+  const s=payload.items[0];
+  h.$('sc-ticker').value=s.ticker;h.$('sc-save').click();await flush();
+  assert.ok(h.$('sc-watches').textContent.includes(s.ticker));
+  assert.deepEqual(h.errors,[]);
 });
 
 test('live local ETF: 실제 두 날짜의 구성종목 조회와 비교', {skip:!process.env.VIEWER_LIVE_URL},async t=>{

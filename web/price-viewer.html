@@ -32,8 +32,10 @@
     <button id="tab-charts" type="button" role="tab" aria-selected="true" aria-controls="view-charts">차트 · 주식 / ETF</button>
     <button id="tab-etf-search" type="button" role="tab" aria-selected="false" aria-controls="view-etf-search" tabindex="-1">ETF 구성종목 검색</button>
     <button id="tab-backtest" type="button" role="tab" aria-selected="false" aria-controls="view-backtest" tabindex="-1">백테스트 · 자동 탐색</button>
+    <button id="tab-screener" type="button" role="tab" aria-selected="false" aria-controls="view-screener" tabindex="-1">종목 조건검색 · 알림</button>
     <button id="tab-investor-portfolio" type="button" role="tab" aria-selected="false" aria-controls="view-investor-portfolio" tabindex="-1">투자자 포트폴리오</button>
   </nav>
+  <div id="screen-alert-banner" class="card" hidden><span role="status"></span> <button type="button">알림 확인</button> <button type="button" aria-label="알림 닫기">닫기</button></div>
   <div id="view-charts" role="tabpanel" aria-labelledby="tab-charts">
   <section class="card workspace-controls" aria-label="차트 관리">
     <div class="workspace-heading"><div><h2>내 차트 <span id="panel-count">0 / 10</span></h2><p class="helper">각 차트에서 종목과 설정을 따로 선택하세요. 제목이나 이동 손잡이를 다른 차트 위로 드래그하면 두 차트의 위치를 맞바꿉니다.</p></div><div class="workspace-actions"><label for="layout">배치</label><select id="layout"><option value="auto">자동 배치</option><option value="1">1열</option><option value="2">2열</option><option value="3">3열</option><option value="4">4열</option><option value="5">5열</option><option value="6">6열</option><option value="7">7열</option><option value="8">8열</option><option value="9">9열</option><option value="10">10열</option></select><button id="add-panel" type="button" class="primary">+ 차트 추가</button></div></div>
@@ -100,6 +102,24 @@
     </div>
   </section>
   <section id="view-backtest" class="card" role="tabpanel" aria-labelledby="tab-backtest" hidden></section>
+  <section id="view-screener" class="card" role="tabpanel" aria-labelledby="tab-screener" hidden>
+    <h2>종목 조건검색 · 알림</h2>
+    <p id="sc-source" class="helper"></p>
+    <div class="bt-controls"><label>검색 시장<select id="sc-market"><option value="all">전체 시장</option><option>KOSPI</option><option>KOSDAQ</option></select></label>
+    <label>조건 조합<select id="sc-combine"><option value="all">조건 모두 충족 (AND)</option><option value="any">하나 이상 충족 (OR)</option></select></label></div>
+    <div id="sc-rules"></div>
+    <div class="bt-controls"><button type="button" id="sc-add">+ 조건 추가</button><button type="button" class="primary" id="sc-search">종목 검색</button><button type="button" id="sc-refresh">최신 자료 확인</button></div>
+    <p class="helper">120주 이평은 완료된 주간 수정종가 120개의 평균입니다. 연속 증감은 같은 시기 거래일의 투자지표를 전년과 비교합니다. 3년 연속이면 네 해의 값이 필요합니다.</p>
+    <p id="sc-status" role="status"></p><div id="sc-results"></div>
+    <h3>특정 종목 알림</h3>
+    <p class="helper">위 조건을 지켜볼 종목에 저장하세요. 사이트가 열려 있는 동안 5분마다 갱신하며, 조건을 새로 충족하면 화면에 알립니다.</p>
+    <div class="bt-controls"><label>지켜볼 종목<input id="sc-ticker" list="sc-stocks" placeholder="종목명 또는 코드" autocomplete="off"></label><datalist id="sc-stocks"></datalist>
+    <button type="button" id="sc-save">현재 조건으로 알림 추가</button>
+    <button type="button" id="sc-master">전체 알림 ON</button>
+    <label><input type="checkbox" id="sc-desktop"> 브라우저 알림도 받기</label></div>
+    <p id="sc-feedback" role="status"></p><div id="sc-watches"></div>
+    <details id="sc-log"><summary>최근 알림 내역</summary><ul id="sc-events"></ul></details>
+  </section>
   <section id="view-investor-portfolio" class="card" role="tabpanel" aria-labelledby="tab-investor-portfolio" hidden></section>
   <footer>로컬 저장 데이터 조회 전용 · 실시간 시세가 아닙니다. 가격 변화율에는 배당·분배금 재투자가 포함되지 않습니다.</footer>
 </main>
@@ -182,6 +202,7 @@
   <script src="/backtest.js"></script>
 <script src="/viewer-profiles.js"></script>
 <script src="/etf-search.js"></script>
+<script src="/screener.js"></script>
 <script src="/price-viewer.js"></script>
 <script src="/viewer-help.js"></script>
 </body>

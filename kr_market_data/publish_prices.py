@@ -151,7 +151,12 @@ def publication_lock(client, root, bucket):
 
 def publish(root, bucket, *, dry_run=False, dataset='prices'):
     from .publish_history import HISTORY
-    prefix, builder, managed = (PREFIX, build_publication, MANAGED_ASSET) if dataset == 'prices' else HISTORY[dataset]
+    if dataset == 'fundamentals':
+        from . import screener
+        prefix, builder = screener.PREFIX, screener.build_publication
+        managed = re.compile(re.escape(prefix) + r'[0-9a-f]{64}\.json')
+    else:
+        prefix, builder, managed = (PREFIX, build_publication, MANAGED_ASSET) if dataset == 'prices' else HISTORY[dataset]
     if dry_run:
         return builder(root)[2]
     client = connect()
@@ -166,7 +171,11 @@ def publish_and_prune(client, root, bucket, *, prefix=PREFIX, builder=None, mana
     assets, index, summary = (builder or build_publication)(root)
     if previous_index and json.loads(previous_index)['as_of'] > summary['as_of']:
         raise ValueError('R2에 더 최근 자료가 있습니다. 최신 수집 데이터로 다시 실행하세요.')
-    if previous_index and prefix != PREFIX and previous_index != index:
+    if previous_index and prefix == 'screener/v1/':
+        for market, day in json.loads(previous_index)['dates'].items():
+            if summary['dates'].get(market, '') < day:
+                raise ValueError(f'{market}의 게시 자료보다 이전 시점입니다.')
+    elif previous_index and prefix != PREFIX and previous_index != index:
         from .publish_history import check_coverage
         check_coverage(client, bucket, previous_index, index, assets)
     sizes = {}

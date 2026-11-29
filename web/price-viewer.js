@@ -6,25 +6,24 @@
   const panels = new Map(), limit = 10;
   let nextId = 0, catalog = null, catalogError = '';
   let etfSearch = null, backtest = null, portfolio = null, activeTab = 'charts';
+  const tabs=['charts','etf-search','backtest','screener','investor-portfolio'];
   function activateTab(name) {
     activeTab=name;
-    for(const tab of ['charts','etf-search','backtest','investor-portfolio']) {
+    for(const tab of tabs) {
       const on=tab===name;$('view-'+tab).hidden=!on;
       $('tab-'+tab).setAttribute('aria-selected',String(on));$('tab-'+tab).tabIndex=on?0:-1;
     }
     if(name==='charts')for(const panel of panels.values())panel.redraw();
     else if(name==='etf-search')etfSearch?.activate();
     else if(name==='backtest')backtest?.activate();
+    else if(name==='screener')screener.activate();
     else portfolio?.activate();
   }
-  $('tab-charts').addEventListener('click',()=>activateTab('charts'));
-  $('tab-etf-search').addEventListener('click',()=>activateTab('etf-search'));
-  $('tab-backtest').addEventListener('click',()=>activateTab('backtest'));
-  $('tab-investor-portfolio').addEventListener('click',()=>activateTab('investor-portfolio'));
-  for(const id of ['tab-charts','tab-etf-search','tab-backtest','tab-investor-portfolio'])$(id).addEventListener('keydown',event=>{
+  for(const tab of tabs)$('tab-'+tab).addEventListener('click',()=>activateTab(tab));
+  for(const tab of tabs)$('tab-'+tab).addEventListener('keydown',event=>{
     if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
-    event.preventDefault();const tabs=['tab-charts','tab-etf-search','tab-backtest','tab-investor-portfolio'];const target=event.key==='Home'?tabs[0]:event.key==='End'?tabs.at(-1):tabs[(tabs.indexOf(id)+(event.key==='ArrowRight'?1:tabs.length-1))%tabs.length];
-    $(target).click();$(target).focus();
+    event.preventDefault();const target=event.key==='Home'?tabs[0]:event.key==='End'?tabs.at(-1):tabs[(tabs.indexOf(tab)+(event.key==='ArrowRight'?1:tabs.length-1))%tabs.length];
+    $('tab-'+target).click();$('tab-'+target).focus();
   });
   const waiting = [];
   let activeRequests = 0;
@@ -270,6 +269,7 @@
     panel=panel||addPanel(false);panel.openSecurity(security);activateTab('charts');preferences.save();
   });
   addPanel(false);
+  const screener=window.createScreener(requestJSON,()=>activateTab('screener'));
   const preferences=window.createViewerProfiles({
     capture() {
       return {layout:$('layout').value,activeTab,portfolio:portfolio.getState(),backtest:backtest.getState(),etfQuery:$('etf-search-query').value,

@@ -7,6 +7,10 @@
       <ol><li><strong>차트 · 주식 / ETF</strong>: 종목의 가격, 보조지표, 투자자 매매현황 또는 ETF 구성종목을 확인합니다.</li><li><strong>ETF 구성종목 검색</strong>: 특정 주식이 들어 있거나 빠져 있는 ETF를 찾습니다.</li><li><strong>백테스트 · 자동 탐색</strong>: 내가 정한 매매 규칙을 시험하거나, 과거 데이터에 잘 맞는 설정 후보를 자동으로 찾습니다.</li></ol>
       <p>백테스트가 처음이라면 목차의 <strong>백테스트 처음 실행하기</strong>부터 따라 해 보세요. 도움말 검색창에 ‘수수료’, ‘RSI’, ‘후보 없음’처럼 궁금한 내용을 입력해도 됩니다.</p>
       <div class="help-note">도움말을 열어도 실행 중인 계산은 계속됩니다. <strong>닫기</strong> 또는 <kbd>Esc</kbd>로 원래 화면으로 돌아갈 수 있습니다.</div>`},
+    {id:'screener', group:'기본 사용', title:'조건검색과 특정 종목 알림', keywords:'EPS PER PBR 120주 이평 연속 증가 감소 관심 종목 알림', html:`
+      <p>‘종목 조건검색 · 알림’에서 지표와 기준값을 고른 뒤 ‘종목 검색’을 누르세요. 예를 들어 PER 10배 이하와 종가의 120주 이평 대비 차이 0% 이상을 ‘조건 모두 충족’으로 조합할 수 있습니다. PER가 0 이하이거나 지표가 비어 있으면 해당 조건은 자료 부족으로 처리합니다.</p>
+      <p>‘년 연속 증가’와 ‘년 연속 감소’는 현재 기준일과 각 전년도 같은 날짜에 저장된 지표를 차례로 비교합니다. 조회일 자료가 없으면 그 직전 7일 이내의 가장 최근 관측을 사용합니다. 예를 들어 3년 연속 증가에는 서로 다른 네 해의 값이 필요합니다. 사업연도 결산 실적을 비교하려면 별도 공시자료가 필요합니다.</p>
+      <p>검색 결과에서 ‘종목 선택’을 누르거나 ‘지켜볼 종목’에 이름·코드를 입력하세요. ‘현재 조건으로 알림 추가’를 누르면 등록 시점을 기준으로 이후 새로 충족할 때만 알립니다. 알림은 이 브라우저에 저장되며 어느 탭을 보고 있어도 사이트가 열린 동안 5분마다 확인합니다. 전체 또는 종목별 ON/OFF가 가능하고, 브라우저 알림은 직접 권한을 허용한 경우에만 표시됩니다.</p>`},
     {id:'investor-portfolio', group:'기본 사용', title:'투자자 포트폴리오 · 기간 순매수', keywords:'개인 외국인 기관 상세 연기금 투신 금융투자 포트폴리오 포폴 전체 종목 순매수 순매도 정렬', html:`
       <p>표 옆 원형 그래프 2개는 순매수·순매도 <strong>금액</strong> 비중입니다. 상위 종목 수 N은 기본 10개이며 1~100개로 지정하고 나머지는 기타로 묶습니다. 순매수는 양수 순매수액 합계, 순매도는 음수 순매수액 절댓값 합계를 각각 분모로 사용합니다. 표 검색·필터·페이지·금액/수량 선택에도 분모는 전체 조회 종목 기준입니다. 범례에서 금액·비율을 확인하세요. 좁은 화면에서는 표 아래에 표시합니다.</p>
       <ol class="help-steps"><li>투자자 포트폴리오 탭에서 개인·외국인·기관 전체 또는 기관 상세를 선택합니다. 기관 상세에서는 연기금·투신 등 원하는 기관을 체크해 합산합니다.</li><li>시작일·종료일과 시장을 정한 뒤 ‘전체 종목 조회’를 누릅니다. 처음에는 수급 자료의 최신 저장일 기준 최근 1년을 제안합니다.</li><li>누적 매수·누적 매도·기간 순매수를 확인합니다. 삼성전자 +100억 원은 해당 기간 매수액이 매도액보다 100억 원 많았다는 뜻이며 실제 보유잔고가 아닙니다.</li><li>순매수·순매도·매수·매도·순매수 절댓값·종목명·종목코드로 정렬하거나 금액/수량을 바꿉니다. 정렬·검색은 모든 결과에 적용하고 화면은 100개씩 표시합니다. ‘차트’ 버튼으로 해당 종목을 열 수 있습니다.</li></ol>
@@ -152,7 +156,7 @@
   }
   function open(topic,source){
     if(!dialog.open){opener=source||document.activeElement;oldOverflow=document.body.style.overflow;document.body.style.overflow='hidden';if(dialog.showModal)dialog.showModal();else {dialog.setAttribute('open','');dialog.setAttribute('aria-modal','true');}}
-    current=topic==='auto'?(!document.getElementById('view-investor-portfolio').hidden?'investor-portfolio':!document.getElementById('view-backtest').hidden?'bt-start':!document.getElementById('view-etf-search').hidden?'etf-search':'overview'):topic;
+    current=topic==='auto'?(!document.getElementById('view-screener').hidden?'screener':!document.getElementById('view-investor-portfolio').hidden?'investor-portfolio':!document.getElementById('view-backtest').hidden?'bt-start':!document.getElementById('view-etf-search').hidden?'etf-search':'overview'):topic;
     $('help-search').value='';filter();$('help-close').focus({preventScroll:true});
   }
   function finish(){document.body.style.overflow=oldOverflow;if(opener?.isConnected)opener.focus({preventScroll:true});opener=null;}
@@ -164,6 +168,7 @@
   function addButton(parent,topic,text){if(!parent)return;const button=document.createElement('button');button.type='button';button.className='help-context';button.dataset.helpTopic=topic;button.textContent=text;button.setAttribute('aria-haspopup','dialog');button.setAttribute('aria-controls','viewer-help');parent.append(button);}
   addButton(document.querySelector('.workspace-heading > div'),'charts','차트 도움말');
   addButton(document.querySelector('#view-etf-search h2'),'etf-search','검색 도움말');
+  addButton(document.querySelector('#view-screener h2'),'screener','사용법');
   addButton(document.querySelector('#view-investor-portfolio h2'),'investor-portfolio','사용법');
   const bt=document.querySelector('#view-backtest .bt-heading');if(bt){const actions=document.createElement('div');actions.className='help-context-actions';addButton(actions,'bt-start','백테스트 처음 실행하기');addButton(actions,'bt-optimize','자동 탐색 도움말');bt.append(actions);}
 })();

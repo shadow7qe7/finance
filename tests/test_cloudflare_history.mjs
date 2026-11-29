@@ -3,6 +3,22 @@ import {test} from 'node:test';
 import {respond,publicKey,dataResponse} from '../cloudflare/history/edge.js';
 import {query} from '../cloudflare/history/query.js';
 import {FLOW,ETF} from '../cloudflare/history/reader.js';
+import {onRequestGet as screener} from '../functions/api/screener.js';
+
+test('조건검색 API는 버전이 바뀔 때만 게시 자료를 읽는다',async()=>{
+  const version='a'.repeat(64), key='screener/v1/'+version+'.json', reads=[];
+  const files=new Map([['screener/v1/index.json',{version,key}],[key,{items:[{ticker:'005930'}]}]]);
+  const env={MARKET_DATA:{async get(k){reads.push(k);return files.has(k)?{json:async()=>files.get(k)}:null;}}};
+  const get=search=>screener({env,request:new Request('https://example.org/api/screener'+search)});
+  assert.equal((await (await get('')).json()).items[0].ticker,'005930');
+  reads.length=0;
+  assert.deepEqual(await (await get('?version='+version)).json(),{unchanged:true});
+  assert.deepEqual(reads,['screener/v1/index.json']);
+  files.delete(key);
+  assert.equal((await get('')).status,503);
+  files.clear();
+  assert.equal((await get('')).status,404);
+});
 
 test('공개 데이터 경로와 조회 계획 응답',async () => {
   const urls=['prices/v1/publisher.json','a/../etf-holdings/v1/index.json','status.json',null];
