@@ -18,6 +18,18 @@
   }
   const columnLabels={name:'종목',market:'시장',market_cap:'시가총액 (원)',...fields};
   const koreanOrder=new Intl.Collator('ko-KR');
+  function formatMarketCap(amount,format){
+    if(amount===null)return '—';
+    if(format==='won')return amount.toLocaleString('ko-KR');
+    const parts=[];
+    for(const unit of ['', '만', '억', '조', '경']){
+      const group=amount%10000n;
+      if(group)parts.unshift(group.toLocaleString('ko-KR')+unit);
+      amount/=10000n;
+      if(!amount)break;
+    }
+    return (parts.join(' ')||'0')+'원';
+  }
   function columnValue(stock,key){
     if(key==='name')return stock.name||stock.ticker;
     if(key==='market')return stock.market;
@@ -154,7 +166,8 @@
       head.append(el('th','알림 대상'));
       hits.slice(page*perPage,(page+1)*perPage).forEach(s=>{
         const row=body.insertRow();row.insertCell().textContent=(s.name||'')+' · '+s.ticker;row.insertCell().textContent=s.market;
-        for(const c of columns.slice(2))row.insertCell().textContent=columnValue(s,c)?.toLocaleString('ko-KR',{maximumFractionDigits:2})??'—';
+        row.insertCell().textContent=formatMarketCap(columnValue(s,'market_cap'),$('cap-format').value);
+        for(const c of columns.slice(3))row.insertCell().textContent=columnValue(s,c)?.toLocaleString('ko-KR',{maximumFractionDigits:2})??'—';
         row.insertCell().append(button('종목 선택',()=>{$('ticker').value=title(s);$('save').focus();}));
       });
       const wrap=el('div');wrap.className='flow-table-wrap';wrap.append(table);host.append(wrap);
@@ -239,6 +252,12 @@
     }catch(e){$('status').textContent=e.message;}};
     $('add').onclick=()=>addRule();$('refresh').onclick=refreshQuietly;
     $('sort-reset').onclick=()=>{sortOrder=[];page=0;renderResults();};
+    const capFormat=$('cap-format'),formatKey='orca-screener-cap-format';
+    try{if(localStorage.getItem(formatKey)==='korean')capFormat.value='korean';}catch{}
+    capFormat.onchange=()=>{
+      try{localStorage.setItem(formatKey,capFormat.value);}catch{}
+      renderResults();
+    };
     $('master').onclick=async()=>{
       if(watchState.paused){
         try{await refresh();}catch{return;}

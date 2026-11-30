@@ -81,6 +81,7 @@ test('조건검색과 지정 종목 알림은 독립적이며 신규 충족만 �
 test('조건검색은 페이지 전체를 클릭 우선순위와 정확한 시총으로 정렬하고 초기화한다',async t=>{
   const items=Array.from({length:52},(_,i)=>({name:'종목'+i,ticker:String(i).padStart(6,'0'),market:'KOSPI',
     history:[],per:i>=49?1:5,market_cap:i===50?'9007199254740992':i===51?'9007199254740993':null}));
+  items[0].market_cap='57377550744000';items[1].market_cap='0';
   const h=await harness({fetchImpl:async url=>({ok:true,json:async()=>new URL(url).pathname==='/api/screener'?
     {version:'1',metrics:['per'],markets:{KOSPI:['2026-11-27']},items}:{items:securities}})});
   t.after(()=>h.dom.window.close());
@@ -88,12 +89,20 @@ test('조건검색은 페이지 전체를 클릭 우선순위와 정확한 시�
   const names=()=>[...$('sc-results').querySelectorAll('tbody tr')].map(r=>r.cells[0].textContent.split(' · ')[0]);
   $('tab-screener').click();await flush();$('sc-search').click();await flush();
   assert.match(head('market_cap').textContent,/시가총액/);
+  const cells=()=>$('sc-results').querySelectorAll('tbody tr');
+  h.change($('sc-cap-format'),'korean');
+  assert.equal(cells()[0].cells[2].textContent,'57조 3,775억 5,074만 4,000원');
+  assert.equal(cells()[1].cells[2].textContent,'0원');
+  assert.equal(cells()[2].cells[2].textContent,'—');
   head('per').click();head('market_cap').click();
   assert.match(head('per').textContent,/1 ↑/);assert.match(head('market_cap').textContent,/2 ↓/);
   assert.deepEqual(names().slice(0,3),['종목51','종목50','종목49']);
+  assert.equal(cells()[0].cells[2].textContent,'9,007조 1,992억 5,474만 993원');
+  h.change($('sc-cap-format'),'won');
+  assert.deepEqual(names().slice(0,3),['종목51','종목50','종목49']);
   assert.equal($('sc-results').querySelector('tbody tr').cells[2].textContent,'9,007,199,254,740,993');
   head('market_cap').click();assert.deepEqual(names().slice(0,3),['종목50','종목51','종목49']);
-  head('per').click();assert.equal(names()[0],'종목0');
+  head('per').click();assert.equal(names()[0],'종목1');
   $('sc-sort-reset').click();assert.equal(names().at(-1),'종목49');
   assert.equal($('sc-sort-reset').disabled,true);assert.doesNotMatch(head('per').textContent,/[↑↓]/);
   assert.deepEqual(h.errors,[]);
