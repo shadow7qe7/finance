@@ -194,4 +194,8 @@ main{max-width:1800px}
 }
 #screen-alert-banner span { flex: 1 1 12rem; overflow-wrap: anywhere; }
 #sc-results .flow-table-wrap { max-height: 32rem; overflow: auto; }
+#sc-sort-tools:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-bottom: .6rem; }
+#sc-sort-tools .helper { margin: 0; }
+#sc-results th button { font: inherit; color: inherit; white-space: nowrap; }
+#sc-results th[aria-sort] button { color: #176f5b; border-color: currentColor; }
 #sc-desktop { display: inline; width: auto; }

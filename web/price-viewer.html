@@ -110,7 +110,9 @@
     <div id="sc-rules"></div>
     <div class="bt-controls"><button type="button" id="sc-add">+ 조건 추가</button><button type="button" class="primary" id="sc-search">종목 검색</button><button type="button" id="sc-refresh">최신 자료 확인</button></div>
     <p class="helper">120주 이평은 완료된 주간 수정종가 120개의 평균입니다. 연속 증감은 같은 시기 거래일의 투자지표를 전년과 비교합니다. 3년 연속이면 네 해의 값이 필요합니다.</p>
-    <p id="sc-status" role="status"></p><div id="sc-results"></div>
+    <p id="sc-status" role="status"></p>
+    <div id="sc-sort-tools" hidden><p class="helper">열 제목을 클릭한 순서가 정렬 우선순위입니다. 같은 열을 다시 클릭하면 방향이 바뀝니다.</p><button type="button" id="sc-sort-reset">전체 정렬기준 초기화</button></div>
+    <div id="sc-results"></div>
     <h3>특정 종목 알림</h3>
     <p class="helper">위 조건을 지켜볼 종목에 저장하세요. 사이트가 열려 있는 동안 5분마다 갱신하며, 조건을 새로 충족하면 화면에 알립니다.</p>
     <div class="bt-controls"><label>지켜볼 종목<input id="sc-ticker" list="sc-stocks" placeholder="종목명 또는 코드" autocomplete="off"></label><datalist id="sc-stocks"></datalist>

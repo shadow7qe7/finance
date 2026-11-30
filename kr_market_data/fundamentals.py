@@ -17,15 +17,16 @@ from .storage import ValidationError, utc_now
 
 FIELDS = {"EPS": "eps", "PER": "per", "PBR": "pbr", "BPS": "bps", "DPS": "dps", "DVD_YLD": "dividend_yield_pct"}
 WON_FIELDS = {"eps", "bps", "dps"}
-SCHEMA = pa.schema([
+LEGACY_SCHEMA = pa.schema([
     ("date", pa.date32()), ("market", pa.string()), ("ticker", pa.string()), ("name", pa.string()),
     *((name, pa.int64() if name in WON_FIELDS else pa.float64()) for name in FIELDS.values()),
 ])
+SCHEMA = LEGACY_SCHEMA.append(pa.field("market_cap", pa.int64()))
 NUMBER = r"[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?"
 
 
 def normalize(frame, day, market):
-    required = {"ISU_SRT_CD", "ISU_ABBRV", *FIELDS}
+    required = {"ISU_SRT_CD", "ISU_ABBRV", "MKTCAP", *FIELDS}
     if frame.empty or not required.issubset(frame.columns):
         raise ValidationError("KRX 투자지표 응답이 비었거나 필수 열이 누락되었습니다.")
     tickers = frame["ISU_SRT_CD"].astype("string").str.strip()
@@ -46,21 +47,30 @@ def normalize(frame, day, market):
         out[name] = values.astype("Int64" if name in WON_FIELDS else "Float64")
     if not out[list(FIELDS.values())].fillna(0).ne(0).any().any():
         raise ValidationError("시장 전체 투자지표가 누락되었거나 0입니다.")
+    caps = frame["MKTCAP"].astype("string").str.strip()
+    caps = caps.mask(caps.isin(["", "-"]))
+    if not caps.dropna().str.fullmatch(r"(?:\d+|\d{1,3}(?:,\d{3})+)").all():
+        raise ValidationError("시가총액은 원 단위 정수여야 합니다.")
+    out["market_cap"] = caps.str.replace(",", "", regex=False).astype("Int64")
+    if not out["market_cap"].gt(0).any():
+        raise ValidationError("시장 전체 시가총액이 비어 있거나 0입니다.")
     return pa.Table.from_pandas(out.sort_values("ticker"), schema=SCHEMA, preserve_index=False)
 
 
 def partition_metadata(day, market):
-    return {b"source": b"KRX/MDCSTAT03501", b"schema_version": b"1",
+    return {b"source": b"KRX/MDCSTAT03501", b"market_cap_source": b"KRX/MDCSTAT01501", b"schema_version": b"2",
             b"date": day.encode(), b"market": market.encode()}
 
 
-def saved(path, metadata):
+def saved(path, metadata, *, allow_legacy=False):
     if not path.is_file():
         return False
     try:
         footer = pq.read_metadata(path)
         fields = footer.schema.to_arrow_schema()
         tags = fields.metadata or {}
+        if allow_legacy and fields.equals(LEGACY_SCHEMA) and tags.get(b"schema_version") == b"1":
+            return footer.num_rows > 0 and all(tags.get(k) == metadata[k] for k in (b"source", b"date", b"market"))
         return (footer.num_rows > 0 and fields.equals(SCHEMA)
                 and all(tags.get(k) == v for k, v in metadata.items()))
     except (OSError, pa.ArrowInvalid):
@@ -85,7 +95,7 @@ def collect_fundamentals(provider, root, config, start="2026-01-01", end=None, m
         for market in markets:
             path = Path(root) / "fundamentals" / market / f"{day}.parquet"
             metadata = partition_metadata(day, market)
-            if not force and saved(path, metadata):
+            if not force and saved(path, metadata, allow_legacy=day != days[-1]):
                 result["skipped"] += 1
                 continue
             try:

@@ -1,5 +1,25 @@
 # 국내 주식·ETF 일봉 수집기
 
+### 전체 데이터 최신성 확인과 R2 통합 게시
+
+수집을 마친 뒤 프로젝트 루트에서 한 줄로 네 자료를 게시합니다.
+
+```powershell
+.venv\Scripts\python.exe -m kr_market_data publish
+```
+
+먼저 최근 완료 거래일의 주식 원주가·수정주가, ETF 가격, 양 시장의 투자자 매매와 투자지표, 당일 상장 ETF 전체의 구성종목을 확인합니다. 기준일은 수집기와 같은 한국시간 18시 기준이며, 휴장 여부가 로컬 자료로 확인되지 않으면 KRX 거래일 달력을 조회합니다. 최신성 검사는 해당 거래일의 수집 범위를 확인합니다. 과거 전 기간의 누락 감사는 별도입니다.
+
+미완료 항목이 있으면 재수집할 명령을 표시하고 업로드 전에 멈춥니다. 모두 준비되면 가격 → 투자자 매매(월별 집계 포함) → ETF 구성종목 → 조건검색 자료 순서로 게시합니다. R2 오류로 중단되면 이전 단계는 이미 게시된 상태이며, 같은 명령을 다시 실행하면 됩니다.
+
+```powershell
+# 최신성만 확인
+.venv\Scripts\python.exe -m kr_market_data publish --check-only
+
+# 최신성 확인 후 로컬에서 네 게시 단계를 모의 실행
+.venv\Scripts\python.exe -m kr_market_data publish --dry-run
+```
+
 ### 가격 차트를 Cloudflare Pages에 게시하기
 
 기존 `collect`로 가격을 수집한 다음 프로젝트 루트에서 실행합니다.
@@ -23,7 +43,7 @@ Windows에서는 아래 명령을 한 번 실행해 Account ID, Access Key ID, S
 .venv\Scripts\python.exe -m kr_market_data configure-r2
 ```
 
-세 게시 명령은 `%LOCALAPPDATA%\kr-market-data\r2-credentials.dpapi`에 현재 Windows 계정으로 암호화한 키를 사용합니다.
+게시 명령은 `%LOCALAPPDATA%\kr-market-data\r2-credentials.dpapi`에 현재 Windows 계정으로 암호화한 키를 사용합니다.
 키 교체 시 같은 명령을 다시 실행하세요. 다른 PC나 Windows 계정에서는 별도로 등록합니다.
 `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` 세 환경변수가 모두 설정돼 있으면 해당 값을 우선 사용합니다.
 
@@ -65,7 +85,7 @@ ETF 구성 이력은 날짜별 Parquet, 수집 이력·최신 검색 자료는 `
 
 ### 주식 투자지표 별도 수집
 
-아래 명령은 2026년 1월 1일부터 최근 완료 거래일까지 코스피·코스닥 주식의 KRX 일별 투자지표를 받습니다. 날짜·시장별로 한 번씩 조회하며, 정상 저장된 파일은 다음 실행에서 건너뜁니다.
+아래 명령은 2026년 1월 1일부터 최근 완료 거래일까지 코스피·코스닥 주식의 KRX 일별 투자지표와 시가총액(원)을 받습니다. 시장별로 같은 거래일의 전종목 시세와 투자지표를 종목코드로 연결합니다. 시가총액 열이 없는 이전 파일은 조회 기간의 마지막 거래일만 자동 갱신하며, 이전 날짜의 투자지표는 계속 사용할 수 있습니다.
 
 ```powershell
 .venv\Scripts\python.exe -m kr_market_data collect-fundamentals

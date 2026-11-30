@@ -110,6 +110,11 @@ def main():
     commands.add_parser("configure-r2", help="현재 Windows 사용자용 R2 게시 키를 암호화하여 저장")
     publish_commands = {"publish-prices": "주식·ETF 가격", "publish-investor-flows": "투자자 일별 매매",
                         "publish-etf-holdings": "ETF 일별 구성종목", "publish-fundamentals": "종목 조건검색 자료"}
+    all_data = commands.add_parser("publish", help="최신 수집 상태를 확인하고 네 종류의 데이터를 순서대로 R2에 게시")
+    all_data.add_argument("--bucket", default="orca-market-data", help="게시할 R2 버킷")
+    modes = all_data.add_mutually_exclusive_group()
+    modes.add_argument("--check-only", action="store_true", help="최신 수집 상태만 확인")
+    modes.add_argument("--dry-run", action="store_true", help="최신성 확인 후 네 게시 단계를 로컬에서 모의 실행")
     for name, label in publish_commands.items():
         command = commands.add_parser(name, help=f"{label} 이력을 R2에 게시하고 교체된 버전 정리")
         command.add_argument("--bucket", default="orca-market-data", help="게시할 R2 버킷")
@@ -163,18 +168,21 @@ def main():
             return 2
     config_path = Path(args.config).resolve()
     config = json.loads(config_path.read_text(encoding="utf-8"))
-    if args.command in publish_commands:
-        from .publish_prices import publish
+    if args.command == 'publish' or args.command in publish_commands:
+        from .publish_prices import publish, publish_all
         try:
-            result = publish(config_path.parent / config['data_dir'], args.bucket, dry_run=args.dry_run,
-                             dataset=args.command.removeprefix('publish-'))
+            root = config_path.parent / config['data_dir']
+            if args.command == 'publish':
+                result = publish_all(root, args.bucket, config, check_only=args.check_only, dry_run=args.dry_run)
+            else:
+                result = publish(root, args.bucket, dry_run=args.dry_run, dataset=args.command.removeprefix('publish-'))
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
         except Exception as exc:
-            detail = str(exc) if isinstance(exc, (ValueError, OSError)) else type(exc).__name__
+            detail = str(exc) if isinstance(exc, (ValueError, OSError, RuntimeError)) else type(exc).__name__
             if hasattr(exc, 'response'):
                 detail = exc.response.get('Error', {}).get('Code', detail)
-            print(f'R2 {publish_commands[args.command]} 게시 중단: {detail}', file=sys.stderr)
+            print(f'R2 {publish_commands.get(args.command, "통합")} 게시 중단 · {detail}', file=sys.stderr)
             return 2
     if args.command == 'backtest':
         from .backtest import execute

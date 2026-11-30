@@ -20,6 +20,7 @@ def krx_response():
         "ISU_SRT_CD": ["005930", "0087F0"], "ISU_ABBRV": ["보통주", "예시"],
         "EPS": ["3,166", "-300"], "PER": ["26.22", "-"], "PBR": ["1.71", ""],
         "BPS": ["37,528", "0"], "DPS": ["1,416", "0"], "DVD_YLD": ["1.42", "0.00"],
+        "MKTCAP": ["9,007,199,254,740,993", "-"],
     })
 
 
@@ -27,6 +28,7 @@ class FundamentalsTests(unittest.TestCase):
     def test_krx_format_missing_zero_and_precision(self):
         table = normalize(krx_response(), "2026-01-02", "KOSPI")
         first, second = table.to_pylist()
+        self.assertEqual((first["market_cap"], second["market_cap"]), (9007199254740993, None))
         self.assertEqual((first["date"], first["ticker"], first["eps"], first["per"]),
                          (date(2026, 1, 2), "005930", 3166, 26.22))
         self.assertEqual((second["ticker"], second["eps"], second["per"], second["pbr"],
@@ -35,7 +37,7 @@ class FundamentalsTests(unittest.TestCase):
 
     def test_unusable_responses_fail(self):
         for changes in ({"ISU_SRT_CD": ["005930","005930"]}, {"PBR":"?"}, {"EPS":"1.5"},
-                        {"PER":"1,1"}, {"ISU_SRT_CD":"0001"}):
+                        {"PER":"1,1"}, {"ISU_SRT_CD":"0001"}, {"MKTCAP":"-"}, {"MKTCAP":"1.5"}):
             with self.subTest(changes=changes), self.assertRaises(ValidationError):
                 normalize(krx_response().assign(**changes), "2026-01-02", "KOSPI")
         with self.assertRaises(ValidationError):
@@ -80,5 +82,19 @@ class FundamentalsTests(unittest.TestCase):
             table = pq.read_table(path)
             self.assertEqual(table["per"].to_pylist(), [12.34, 12.34])
             self.assertIn(b"fetched_at", table.schema.metadata)
+            # Legacy partitions remain valid for historical comparisons. Upgrade
+            # the last selected day even if the user did not request --force.
+            latest = path.with_name("2026-01-05.parquet")
+            for old in (path, latest):
+                legacy = pq.read_table(old).drop_columns(["market_cap"])
+                tags = dict(legacy.schema.metadata)
+                tags.pop(b"market_cap_source")
+                tags[b"schema_version"] = b"1"
+                pq.write_table(legacy.replace_schema_metadata(tags), old)
+            provider.fundamentals.reset_mock()
+            self.assertEqual(run("--markets", "KOSPI"), 0)
+            provider.fundamentals.assert_called_once_with("20260105", "KOSPI")
+            self.assertNotIn("market_cap", pq.read_schema(path).names)
+            self.assertEqual(pq.read_table(latest)["market_cap"].to_pylist(), [9007199254740993, None])
             provider.bars.assert_not_called()
             self.assertFalse((root / "data/catalog.sqlite").exists())

@@ -112,7 +112,12 @@ def snapshot(root):
             for p in paths[1:]:
                 rows = pq.read_table(p, columns=['ticker', *METRICS]).to_pylist() if p else []
                 history.append({r['ticker']: [r[k] for k in METRICS] for r in rows})
-            for r in pq.read_table(paths[0], columns=['ticker','name', *METRICS]).to_pylist():
+            columns = ['ticker', 'name', *METRICS]
+            if 'market_cap' in pq.read_schema(paths[0]).names:
+                columns.append('market_cap')
+            for r in pq.read_table(paths[0], columns=columns).to_pylist():
+                cap = r.get('market_cap')
+                r['market_cap'] = str(cap) if cap is not None else None
                 close, sma = weekly.get((market,r['ticker']), (None,None))
                 listing = LISTINGS.get(r['ticker'], {}).get('current_start', '')
                 comparisons = [h.get(r['ticker']) if day and day >= listing else None

@@ -112,8 +112,15 @@ class PykrxProvider:
 
     def fundamentals(self, day, market):
         # The high-level wrapper turns KRX's missing indicator ("-") into zero.
-        from pykrx.website.krx.market.core import PER_PBR_배당수익률_전종목
-        return self.call(PER_PBR_배당수익률_전종목().fetch, day, {"KOSPI": "STK", "KOSDAQ": "KSQ"}[market])
+        from pykrx.website.krx.market.core import PER_PBR_배당수익률_전종목, 전종목시세
+        market_id = {"KOSPI": "STK", "KOSDAQ": "KSQ"}[market]
+        indicators = self.call(PER_PBR_배당수익률_전종목().fetch, day, market_id)
+        quotes = self.call(전종목시세().fetch, day, market_id)
+        if not {"ISU_SRT_CD", "MKTCAP"}.issubset(quotes) or "ISU_SRT_CD" not in indicators:
+            raise DataUnavailable("투자지표 또는 시가총액 응답에 필수 열이 없습니다.")
+        if not indicators["ISU_SRT_CD"].isin(quotes["ISU_SRT_CD"]).all():
+            raise DataUnavailable("시가총액 응답에서 투자지표 대상 종목이 누락되었습니다.")
+        return indicators.merge(quotes[["ISU_SRT_CD", "MKTCAP"]], on="ISU_SRT_CD", how="left", validate="one_to_one")
 
     def etf_holdings(self, day, ticker):
         # Preserve missing values and original identifiers; the public wrapper

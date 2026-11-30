@@ -16,6 +16,25 @@
     if(field==='ma_gap') return stock.sma120>0 && stock.close>0 ? (stock.close-stock.sma120)*100/stock.sma120 : null;
     return numeric(stock[field],field);
   }
+  const columnLabels={name:'종목',market:'시장',market_cap:'시가총액 (원)',...fields};
+  const koreanOrder=new Intl.Collator('ko-KR');
+  function columnValue(stock,key){
+    if(key==='name')return stock.name||stock.ticker;
+    if(key==='market')return stock.market;
+    if(key==='market_cap')return stock.market_cap==null?null:BigInt(stock.market_cap);
+    return valueOf(stock,key);
+  }
+  function compareStocks(left,right,order){
+    for(const {key,descending} of order){
+      const a=columnValue(left,key), b=columnValue(right,key);
+      if(a===b)continue;
+      if(a===null)return 1;
+      if(b===null)return -1;
+      const delta=typeof a==='string'?koreanOrder.compare(a,b):a<b?-1:1;
+      if(delta)return descending?-delta:delta;
+    }
+    return 0;
+  }
   function matches(stock,rule,metrics){
     let current=valueOf(stock,rule.field);
     if(current===null) return null;
@@ -54,6 +73,7 @@
     const title=s=>(s.name||s.ticker)+' · '+s.ticker+' · '+s.market;
     const describe=w=>w.rules.map(label).join(w.combine==='any'?' 또는 ':' 그리고 ');
     let data=null, stocks=new Map(), pending=null, searched=false,page=0,selected=null,watchState,storageOK=true;
+    let sortOrder=[];
     const banner=document.getElementById('screen-alert-banner');
     function load(){
       let s;
@@ -105,16 +125,36 @@
         const result=evaluate(s,rules,combine,data.metrics);
         if(result===true)hits.push(s);else if(result===null)unknown++;
       }
+      const columns=['name','market','market_cap',...new Set(rules.map(r=>r.field))];
+      sortOrder=sortOrder.filter(entry=>columns.includes(entry.key));
+      if(sortOrder.length)hits.sort((a,b)=>compareStocks(a,b,sortOrder));
       const perPage=50,last=Math.max(0,Math.ceil(hits.length/perPage)-1);
       page=Math.min(page,last);
       $('status').textContent=describe(selected)+' · 일치 '+hits.length.toLocaleString()+'종목 · 자료 부족 '+unknown.toLocaleString()+'종목';
-      const host=$('results');host.replaceChildren();if(!hits.length)return;
-      const columns=[...new Set(rules.map(r=>r.field))];
+      const host=$('results');host.replaceChildren();
+      $('sort-tools').hidden=false;
+      $('sort-reset').disabled=!sortOrder.length;
       const table=el('table'),head=table.createTHead().insertRow(),body=table.createTBody();
-      for(const t of ['종목','시장',...columns.map(c=>fields[c]),'알림 대상'])head.append(el('th',t));
+      for(const key of columns){
+        const rank=sortOrder.findIndex(entry=>entry.key===key);
+        const order=sortOrder[rank];
+        const heading=el('th');heading.scope='col';
+        if(rank===0)heading.setAttribute('aria-sort',order.descending?'descending':'ascending');
+        const suffix=order?' · '+(rank+1)+(order.descending?' ↓':' ↑'):'';
+        const control=button(columnLabels[key]+suffix,()=>{
+          if(order)order.descending=!order.descending;
+          else sortOrder.push({key,descending:key==='market_cap'});
+          page=0;renderResults();
+          host.querySelector('[data-sort="'+key+'"]').focus();
+        });
+        control.dataset.sort=key;
+        control.setAttribute('aria-label',columnLabels[key]+(order?' · '+(rank+1)+'순위 '+(order.descending?'내림차순':'오름차순'):' 정렬'));
+        heading.append(control);head.append(heading);
+      }
+      head.append(el('th','알림 대상'));
       hits.slice(page*perPage,(page+1)*perPage).forEach(s=>{
         const row=body.insertRow();row.insertCell().textContent=(s.name||'')+' · '+s.ticker;row.insertCell().textContent=s.market;
-        for(const c of columns)row.insertCell().textContent=valueOf(s,c)?.toLocaleString('ko-KR',{maximumFractionDigits:2})??'—';
+        for(const c of columns.slice(2))row.insertCell().textContent=columnValue(s,c)?.toLocaleString('ko-KR',{maximumFractionDigits:2})??'—';
         row.insertCell().append(button('종목 선택',()=>{$('ticker').value=title(s);$('save').focus();}));
       });
       const wrap=el('div');wrap.className='flow-table-wrap';wrap.append(table);host.append(wrap);
@@ -198,6 +238,7 @@
       selected={rules,combine:$('combine').value,market:$('market').value};page=0;searched=true;renderResults();
     }catch(e){$('status').textContent=e.message;}};
     $('add').onclick=()=>addRule();$('refresh').onclick=refreshQuietly;
+    $('sort-reset').onclick=()=>{sortOrder=[];page=0;renderResults();};
     $('master').onclick=async()=>{
       if(watchState.paused){
         try{await refresh();}catch{return;}

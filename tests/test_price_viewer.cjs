@@ -78,6 +78,27 @@ test('조건검색과 지정 종목 알림은 독립적이며 신규 충족만 �
   assert.deepEqual(h.errors,[]);
 });
 
+test('조건검색은 페이지 전체를 클릭 우선순위와 정확한 시총으로 정렬하고 초기화한다',async t=>{
+  const items=Array.from({length:52},(_,i)=>({name:'종목'+i,ticker:String(i).padStart(6,'0'),market:'KOSPI',
+    history:[],per:i>=49?1:5,market_cap:i===50?'9007199254740992':i===51?'9007199254740993':null}));
+  const h=await harness({fetchImpl:async url=>({ok:true,json:async()=>new URL(url).pathname==='/api/screener'?
+    {version:'1',metrics:['per'],markets:{KOSPI:['2026-11-27']},items}:{items:securities}})});
+  t.after(()=>h.dom.window.close());
+  const $=h.$, head=key=>$('sc-results').querySelector('[data-sort="'+key+'"]');
+  const names=()=>[...$('sc-results').querySelectorAll('tbody tr')].map(r=>r.cells[0].textContent.split(' · ')[0]);
+  $('tab-screener').click();await flush();$('sc-search').click();await flush();
+  assert.match(head('market_cap').textContent,/시가총액/);
+  head('per').click();head('market_cap').click();
+  assert.match(head('per').textContent,/1 ↑/);assert.match(head('market_cap').textContent,/2 ↓/);
+  assert.deepEqual(names().slice(0,3),['종목51','종목50','종목49']);
+  assert.equal($('sc-results').querySelector('tbody tr').cells[2].textContent,'9,007,199,254,740,993');
+  head('market_cap').click();assert.deepEqual(names().slice(0,3),['종목50','종목51','종목49']);
+  head('per').click();assert.equal(names()[0],'종목0');
+  $('sc-sort-reset').click();assert.equal(names().at(-1),'종목49');
+  assert.equal($('sc-sort-reset').disabled,true);assert.doesNotMatch(head('per').textContent,/[↑↓]/);
+  assert.deepEqual(h.errors,[]);
+});
+
 test('차트 자동완성은 영문 ETF 코드·이름의 대소문자와 공백을 구분하지 않는다',async t=>{
   const etf={ticker:'0087F0',name:'ACE 차이나AI빅테크TOP2+액티브',market:'ETF',active:true};
   const h=await harness({fetchImpl:async url=>{
@@ -919,6 +940,12 @@ test('live 조건검색 자료를 조회하고 현재 조건으로 종목 알림
     await new Promise(r=>setTimeout(r,50));
   }
   const payload=await (await fetch(base+'/api/screener')).json();
+  h.$('sc-search').click();await flush();
+  h.$('sc-results').querySelector('[data-sort="market_cap"]').click();
+  const caps=payload.items.filter(s=>s.per>0&&s.per<=10&&s.market_cap!=null).map(s=>BigInt(s.market_cap));
+  caps.sort((a,b)=>a>b?-1:a<b?1:0);
+  const displayed=[...h.$('sc-results').querySelectorAll('tbody tr')].map(r=>r.cells[2].textContent);
+  assert.deepEqual(displayed.slice(0,caps.length),caps.slice(0,50).map(v=>v.toLocaleString('ko-KR')));
   h.$('sc-add').click();
   h.change(h.$('sc-rules').lastElementChild.querySelector('select'),'ma_gap');
   h.$('sc-search').click();await flush();

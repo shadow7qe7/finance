@@ -149,7 +149,7 @@ def publication_lock(client, root, bucket):
                               IfMatch=lock['ETag'])
 
 
-def publish(root, bucket, *, dry_run=False, dataset='prices'):
+def publication_spec(dataset):
     from .publish_history import HISTORY
     if dataset == 'fundamentals':
         from . import screener
@@ -157,11 +157,45 @@ def publish(root, bucket, *, dry_run=False, dataset='prices'):
         managed = re.compile(re.escape(prefix) + r'[0-9a-f]{64}\.json')
     else:
         prefix, builder, managed = (PREFIX, build_publication, MANAGED_ASSET) if dataset == 'prices' else HISTORY[dataset]
+    return prefix, builder, managed
+
+
+def publish(root, bucket, *, dry_run=False, dataset='prices'):
+    prefix, builder, managed = publication_spec(dataset)
     if dry_run:
         return builder(root)[2]
     client = connect()
     with publication_lock(client, root, bucket):
         return publish_and_prune(client, root, bucket, prefix=prefix, builder=builder, managed=managed)
+
+
+def publish_all(root, bucket, config, *, check_only=False, dry_run=False):
+    from .publish_check import CHECKS, check_collections
+    if not check_collections(root, config):
+        raise ValueError('수집 미완료 항목이 있습니다. 표시된 수집 명령 실행 후 다시 확인하세요.')
+    if check_only:
+        return {'ready': True}
+
+    def run(client=None):
+        results = {}
+        for number, (dataset, _, _) in enumerate(CHECKS, 1):
+            prefix, builder, managed = publication_spec(dataset)
+            print(f'[{number}/{len(CHECKS)}] publish-{dataset} {"모의 실행" if dry_run else "게시"}', flush=True)
+            try:
+                results[dataset] = (builder(root)[2] if dry_run else
+                                    publish_and_prune(client, root, bucket, prefix=prefix, builder=builder, managed=managed))
+            except Exception as exc:
+                reason = getattr(exc, 'response', {}).get('Error', {}).get('Code')
+                detail = reason or (str(exc) if isinstance(exc, (ValueError, OSError)) else type(exc).__name__)
+                completed = ', '.join(results) or '없음'
+                raise ValueError(f'publish-{dataset} 중단 · {detail} · 완료 단계 {completed}') from exc
+        return results
+
+    if dry_run:
+        return run()
+    client = connect()
+    with publication_lock(client, root, bucket):
+        return run(client)
 
 
 def publish_and_prune(client, root, bucket, *, prefix=PREFIX, builder=None, managed=MANAGED_ASSET):

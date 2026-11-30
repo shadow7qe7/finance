@@ -21,6 +21,8 @@ class ScreenerTests(unittest.TestCase):
             for day, value in [('2023-11-23', 1), ('2024-11-01', 2), ('2025-11-21', 3),
                                ('2025-11-24', 4), ('2026-11-23', 5)]:
                 row = dict(name='테스트', ticker='123456', **dict.fromkeys(METRICS, value))
+                if day == '2026-11-23':
+                    row['market_cap'] = 9007199254740993
                 pq.write_table(pa.Table.from_pylist([row]), funds / (day + '.parquet'))
             friday = date(2026, 11, 20)
             as_of = friday + timedelta(days=3)
@@ -39,6 +41,7 @@ class ScreenerTests(unittest.TestCase):
             self.assertEqual(summary['count'], 1)
             self.assertEqual(payload['markets']['KOSPI'], ['2026-11-23','2025-11-21',None,'2023-11-23'])
             item, = payload['items']
+            self.assertEqual(item['market_cap'], '9007199254740993')
             self.assertEqual((item['close'], item['sma120']), (150, 60.5))
             self.assertEqual(item['history'], [[3]*len(METRICS), None, [1]*len(METRICS)])
             with closing(sqlite3.connect(root / 'catalog.sqlite')) as db, db:
