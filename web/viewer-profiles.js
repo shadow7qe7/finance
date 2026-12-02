@@ -181,13 +181,19 @@ window.createViewerProfiles = function (options) {
     try {await navigator.clipboard.writeText($('profile-code').value);message('설정 코드를 복사했습니다.');}
     catch { $('profile-code').focus();$('profile-code').select();message('코드를 선택했습니다. Ctrl+C로 복사하세요.'); }
   });
+  function readPreset(code) {
+    requireValue(object(code)&&code.format==='kr-market-viewer'&&code.version===1,'지원하지 않는 설정 코드 형식 또는 버전입니다.');
+    return {name:profileName(code.name),state:validateState(code.state)};
+  }
+  function copyPreset(code) {
+    const {name:base,state}=readPreset(code);let name=base,index=2;
+    while(profiles.some(p=>p.name===name))name=base.slice(0,50)+' ('+(index++)+')';
+    addProfile(name,state);
+  }
   $('profile-import').addEventListener('click',()=>safely(()=>{
     const text=$('profile-code').value.trim();requireValue(text.length>0&&text.length<=maxCode,'설정 코드를 입력하세요. 최대 크기는 500KB입니다.');
     let code;try {code=JSON.parse(text);}catch {throw Error('설정 코드가 올바른 JSON 형식이 아닙니다.');}
-    requireValue(object(code)&&code.format==='kr-market-viewer'&&code.version===1,'지원하지 않는 설정 코드 형식 또는 버전입니다.');
-    const state=validateState(code.state),base=profileName(code.name);let name=base,index=2;
-    while(profiles.some(p=>p.name===name))name=base.slice(0,50)+' ('+(index++)+')';
-    addProfile(name,state);
+    copyPreset(code);
   }));
   for(const type of ['input','change','click','keydown','pointerup','pointercancel','drop','toggle']) {
     document.addEventListener(type,event=>{
@@ -199,5 +205,5 @@ window.createViewerProfiles = function (options) {
   window.addEventListener('storage',event=>{
     if((event.key===key||event.key===null)&&event.newValue!==lastStored){blocked=true;message('다른 탭에서 설정이 바뀌어 자동 저장을 멈췄습니다. 현재 설정은 코드로 내보낸 뒤 새로고침하세요.');}
   });
-  return {save};
+  return {save,readPreset,copyPreset,exportPreset:()=>({format:'kr-market-viewer',version:1,name:current().name,state:snapshot()})};
 };

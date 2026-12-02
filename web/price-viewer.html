@@ -26,6 +26,20 @@
       <label for="profile-code">설정 코드<textarea id="profile-code" rows="6" maxlength="500000" spellcheck="false" placeholder="내보낸 설정 코드를 보관하거나, 공유받은 코드를 여기에 붙여 넣으세요."></textarea></label>
     </details>
     <p id="profile-status" class="helper" role="status" aria-live="polite"></p>
+    <details id="cloud-presets"><summary>Google 계정 프리셋 · 공유 링크</summary>
+      <p class="helper">계정에 저장하면 선택한 프로필의 종목과 화면 설정이 서버에 보관됩니다. 공유 링크를 만들면 링크를 가진 사람이 그 시점의 설정을 보고 복사할 수 있습니다.</p>
+      <fieldset id="cloud-controls">
+        <button type="button" id="cloud-login">Google 로그인 준비</button><div id="cloud-google"></div>
+        <div id="cloud-account" hidden>
+          <div class="profile-actions"><button type="button" id="cloud-create">현재 프로필을 계정에 새로 저장</button><button type="button" id="cloud-refresh">목록 새로고침</button><button type="button" id="cloud-logout">로그아웃</button></div>
+          <label>계정에 저장한 프리셋<select id="cloud-list"></select></label>
+          <div class="profile-actions"><button type="button" id="cloud-load">내 브라우저로 복사</button><button type="button" id="cloud-update">현재 설정으로 덮어쓰기</button><button type="button" id="cloud-share">공유 링크 만들기·보기</button><button type="button" id="cloud-revoke">공유 해제</button><button type="button" id="cloud-delete">계정에서 삭제</button></div>
+          <label id="cloud-link-box" hidden>공유 링크<input id="cloud-link" readonly></label>
+        </div>
+        <div id="cloud-preview" hidden><p id="cloud-description"></p><button type="button" id="cloud-copy">공유 프리셋을 내 브라우저로 복사</button></div>
+      </fieldset>
+      <p id="cloud-message" class="helper" role="status"></p>
+    </details>
   </section>
   <div class="viewer-help-actions"><button id="open-help" type="button" data-help-topic="auto" aria-haspopup="dialog" aria-controls="viewer-help">도움말 · 사용 가이드</button></div>
   <nav class="viewer-tabs" role="tablist" aria-label="화면 선택">
@@ -206,6 +220,7 @@
   <script src="/backtest-conditions.js"></script>
   <script src="/backtest.js"></script>
 <script src="/viewer-profiles.js"></script>
+<script src="/cloud-presets.js"></script>
 <script src="/etf-search.js"></script>
 <script src="/screener.js"></script>
 <script src="/price-viewer.js"></script>

@@ -294,6 +294,7 @@
       activateTab(state.activeTab);
     }
   });
+  window.createCloudPresets(preferences);
   etfSearch=window.createETFSearch(requestJSON,ticker=>{
     const security=catalog?.items.find(item=>item.market==='ETF'&&item.ticker===ticker);
     if(!security)throw Error(catalog?'이 ETF의 가격 자료가 없습니다. 가격 수집 후 차트에서 조회하세요.':'차트 종목 목록을 불러오는 중입니다. 잠시 후 다시 시도하세요.');

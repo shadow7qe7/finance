@@ -41,7 +41,7 @@ async function harness({deferred=false,fetchImpl=null,Worker=null,storage=null,s
     if (deferred && parsed.pathname!=='/api/securities') return new Promise(resolve=>pending.push({url:parsed,signal:options.signal,resolve:(value=payload)=>resolve({ok:true,json:async()=>value})}));
     return {ok:true,json:async()=>payload};
   };
-  for (const file of ['etf-analysis.js','investor-flows.js','investor-portfolio.js','indicators.js','price-panel.js','backtest-conditions.js','backtest.js','viewer-profiles.js','etf-search.js','screener.js','price-viewer.js','viewer-help.js']) w.eval(fs.readFileSync(path.join(root,'web',file),'utf8'));
+  for (const file of ['etf-analysis.js','investor-flows.js','investor-portfolio.js','indicators.js','price-panel.js','backtest-conditions.js','backtest.js','viewer-profiles.js','cloud-presets.js','etf-search.js','screener.js','price-viewer.js','viewer-help.js']) w.eval(fs.readFileSync(path.join(root,'web',file),'utf8'));
   await flush();
   const $ = id=>w.document.getElementById(id);
   const panels = ()=>[...w.document.querySelectorAll('.price-panel')];
@@ -52,6 +52,50 @@ async function harness({deferred=false,fetchImpl=null,Worker=null,storage=null,s
   const bulk = settings=>{for(const [key,value] of Object.entries(settings))change($('global-'+key),value);$('apply-all').click();};
   return {dom,w,$,panels,role,change,choose,add,bulk,requests,pending,observers,draws,errors};
 }
+
+test('공유 링크는 로그인 없이 미리 보고 클릭할 때만 로컬 프로필로 복사한다',async t=>{
+  let shared;
+  const h=await harness({fetchImpl:async address=>{
+    const url=new URL(address);
+    if(url.pathname==='/api/presets')return Response.json(url.searchParams.has('share')?{preset:shared}:{signedIn:false});
+    return Response.json({items:securities});
+  }});
+  t.after(()=>h.dom.window.close());
+  h.$('profile-export').click();shared=JSON.parse(h.$('profile-code').value);shared.name='장기 투자';
+  const count=h.$('profile-select').options.length;
+  h.w.location.hash='preset=sample';
+  h.w.dispatchEvent(new h.w.Event('hashchange'));await flush();
+  assert.equal(h.$('cloud-preview').hidden,false);
+  assert.match(h.$('cloud-description').textContent,/장기 투자/);
+  assert.equal(h.$('profile-select').options.length,count);
+  h.$('cloud-copy').click();await flush();
+  assert.equal(h.$('profile-select').selectedOptions[0].textContent,'장기 투자');
+  assert.equal(h.$('profile-select').options.length,count+1);
+});
+
+test('계정의 현재 프로필 저장과 공유 링크 생성은 선택한 프리셋을 사용한다',async t=>{
+  const actions=[];let preset,shared=false;
+  const h=await harness({fetchImpl:async(address,options)=>{
+    const url=new URL(address);
+    if(url.pathname!=='/api/presets')return Response.json({items:securities});
+    if(options.body){
+      const body=JSON.parse(options.body);actions.push(body.action);
+      if(body.action==='create'){preset=body.preset;return Response.json({id:'0'});}
+      assert.equal(body.id,'0');assert.equal(body.version,'one');
+      shared=true;return Response.json({share:'sample'});
+    }
+    if(url.searchParams.has('status'))return Response.json({signedIn:true});
+    return Response.json({items:preset?[{id:'0',name:preset.name,version:'one',shared}]:[]});
+  }});
+  t.after(()=>h.dom.window.close());
+  h.$('cloud-presets').open=true;h.$('cloud-presets').dispatchEvent(new h.w.Event('toggle'));await flush();
+  assert.equal(h.$('cloud-account').hidden,false);
+  h.$('cloud-create').click();await flush();
+  assert.equal(h.$('cloud-list').value,'0');
+  h.$('cloud-share').click();await flush();
+  assert.match(h.$('cloud-link').value,/#preset=sample$/);
+  assert.deepEqual(actions,['create','share']);
+});
 
 test('조건검색과 지정 종목 알림은 독립적이며 신규 충족만 알린다',async t=>{
   let version=1,per=20;

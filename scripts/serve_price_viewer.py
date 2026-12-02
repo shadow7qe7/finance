@@ -130,8 +130,8 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path in ('/investor-portfolio.js', '/viewer-help.js', '/viewer-help.css', '/backtest.js', '/backtest.css', '/backtest-worker.js', '/backtest-conditions.js', '/backtest-engine.js', '/backtest-account.js', '/backtest-search.js', '/investor-flows.js', '/etf-analysis.js', '/indicators.js', '/price-panel.js', '/viewer-profiles.js', '/etf-search.js', '/price-viewer.js', '/price-viewer.css'):
                 content_type = 'text/css' if parsed.path.endswith('.css') else 'text/javascript'
                 self.send_payload(200, (ROOT / 'web' / parsed.path[1:]).read_bytes(), content_type + '; charset=utf-8')
-            elif parsed.path == '/screener.js':
-                self.send_payload(200, (ROOT / 'web/screener.js').read_bytes(), 'text/javascript; charset=utf-8')
+            elif parsed.path in ('/screener.js', '/cloud-presets.js'):
+                self.send_payload(200, (ROOT / 'web' / parsed.path[1:]).read_bytes(), 'text/javascript; charset=utf-8')
             elif parsed.path == '/api/screener':
                 from kr_market_data.screener import snapshot
                 body, meta = snapshot(DATA)
